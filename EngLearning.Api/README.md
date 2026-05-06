@@ -260,7 +260,7 @@ For Mimo TTS:
   "BaseUrl": "https://api.xiaomimimo.com",
   "EndpointPath": "/v1/chat/completions",
   "Model": "mimo-v2.5-tts",
-  "Voice": "mimo_default",
+  "Voice": "Chloe",
   "ResponseFormat": "wav",
   "Speed": 1.0,
   "Instructions": "",

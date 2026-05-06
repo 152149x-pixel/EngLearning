@@ -165,7 +165,11 @@ public sealed class SpeechProviderCatalogService
         var voice = preferredVoice?.Trim() ?? string.Empty;
         if (!string.IsNullOrWhiteSpace(voice))
         {
-            return voice;
+            if (provider.Voices.Count == 0
+                || provider.Voices.Any(item => string.Equals(item.Id, voice, StringComparison.OrdinalIgnoreCase)))
+            {
+                return voice;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(provider.DefaultVoice))

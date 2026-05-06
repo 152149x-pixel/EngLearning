@@ -111,11 +111,9 @@ public sealed class UserSpeechSettingsService
         var providers = _catalogService.GetProviders();
         var effective = _catalogService.ResolveSelection(preferredProviderId, preferredVoice);
         var userProvider = _catalogService.FindProvider(preferredProviderId) ?? effective.Provider;
-        var userVoice = NormalizeVoice(preferredVoice)
-            ?? (!string.IsNullOrWhiteSpace(userProvider.DefaultVoice)
-                ? userProvider.DefaultVoice
-                : userProvider.Voices.FirstOrDefault()?.Id
-                    ?? effective.Voice);
+        var userVoice = effective.Provider.Id.Equals(userProvider.Id, StringComparison.OrdinalIgnoreCase)
+            ? effective.Voice
+            : _catalogService.ResolveSelection(userProvider.Id, preferredVoice).Voice;
 
         return new SpeechSettingsCatalogResponse(
             new UserSpeechSettingsResponse(userProvider.Id, userVoice, updatedAt),
