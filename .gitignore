@@ -1,0 +1,39 @@
+# Ignore everything by default at the repository root.
+/*
+!/.gitignore
+!/eng-learning-web/
+!/eng-learning-web/**
+!/EngLearning.Api/
+!/EngLearning.Api/**
+!/词库/
+!/词库/**
+
+# Frontend transient files.
+eng-learning-web/node_modules/
+eng-learning-web/dist/
+eng-learning-web/.vscode/
+eng-learning-web/*.log
+eng-learning-web/*.out.log
+eng-learning-web/*.err.log
+
+# Backend transient files and local secrets.
+EngLearning.Api/bin/
+EngLearning.Api/obj/
+EngLearning.Api/**/bin/
+EngLearning.Api/**/obj/
+EngLearning.Api/.dotnet-home/
+EngLearning.Api/.dotnet_home/
+EngLearning.Api/.nuget/
+EngLearning.Api/.nuget-packages/
+EngLearning.Api/.verify_build*/
+EngLearning.Api/.keys/
+EngLearning.Api/wwwroot/audio/
+EngLearning.Api/*.log
+EngLearning.Api/*.out.log
+EngLearning.Api/*.err.log
+EngLearning.Api/appsettings.json
+EngLearning.Api/appsettings.Development.json
+
+# Common editor files.
+**/.vs/
+**/.vscode/

@@ -1,0 +1,61 @@
+using EngLearning.Api.Contracts;
+using EngLearning.Api.OpenApi;
+using EngLearning.Api.Services;
+
+namespace EngLearning.Api.Endpoints;
+
+public static class ArticleEndpoints
+{
+    public static IEndpointRouteBuilder MapArticleEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        var group = endpoints.MapGroup("/api/articles")
+            .WithTags("Articles")
+            .WithMetadata(new RequireBearerAuthAttribute());
+
+        group.MapGet("/", async (HttpContext httpContext, ArticleService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.GetArticlesAsync(user.Id, cancellationToken));
+        })
+        .WithSummary("List generated articles");
+
+        group.MapGet("/{articleId:long}", async (HttpContext httpContext, long articleId, ArticleService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.GetArticleAsync(user.Id, articleId, cancellationToken));
+        })
+        .WithSummary("Get article details with translation and sentence analysis");
+
+        group.MapPost("/generate", async (HttpContext httpContext, GenerateArticleRequest request, ArticleService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.PreviewGenerateAsync(user.Id, request, cancellationToken));
+        })
+        .WithSummary("Preview a short article, dialogue, or both from previously drawn words without saving");
+
+        group.MapPost("/save", async (HttpContext httpContext, SaveGeneratedArticleRequest request, ArticleService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.SaveGeneratedAsync(user.Id, request, cancellationToken));
+        })
+        .WithSummary("Save an approved generated article preview");
+
+        return endpoints;
+    }
+}
