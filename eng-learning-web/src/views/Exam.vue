@@ -153,7 +153,7 @@
             </div>
             <div class="form-group">
               <label>题目数量 (Questions)</label>
-              <input v-model.number="genForm.questionCount" type="number" min="3" max="10">
+              <input v-model.number="genForm.questionCount" type="number" min="3" max="30">
             </div>
           </div>
 
