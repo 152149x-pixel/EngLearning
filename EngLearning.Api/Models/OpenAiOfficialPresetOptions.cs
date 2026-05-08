@@ -20,7 +20,7 @@ public sealed class OpenAiOfficialPresetOptions
 
     public bool UseJsonResponseFormat { get; set; } = false;
 
-    public int TimeoutSeconds { get; set; } = 90;
+    public int TimeoutSeconds { get; set; } = 120;
 
     public List<OpenAiProviderOptions> Providers { get; set; } = [];
 

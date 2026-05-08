@@ -93,7 +93,7 @@
           <div class="form-section">
             <h3>1. {{ $t('study.selection') }}</h3>
             <div class="form-group">
-              <label>{{ $t('study.selectWords') }} (Max 50)</label>
+              <label>{{ $t('study.selectWords') }}</label>
               <div v-if="loadingWords" class="loader-small"></div>
               <div v-else class="drawn-words-selector">
                 <div 
@@ -393,15 +393,15 @@ const toggleWord = (id: number) => {
   const idx = selectedWordIds.value.indexOf(id);
   if (idx > -1) {
     selectedWordIds.value.splice(idx, 1);
-  } else if (selectedWordIds.value.length < 20) {
+  } else if (selectedWordIds.value.length < 100) {
     selectedWordIds.value.push(id);
   } else {
-    alert('Max 20 words allowed');
+    alert('Max 100 words allowed');
   }
 };
 
 const selectAllWords = () => {
-  selectedWordIds.value = drawnWords.value.slice(0, 20).map((word) => word.id);
+  selectedWordIds.value = drawnWords.value.slice(0, 100).map((word) => word.id);
 };
 
 const handleGenerate = async () => {

@@ -286,7 +286,7 @@ public sealed class UserOpenAiSettingsService
             MaxTokens = NormalizeMaxTokens(_defaults.MaxTokens, 1200),
             Temperature = NormalizeTemperature(_defaults.Temperature, 0.7),
             UseJsonResponseFormat = _defaults.UseJsonResponseFormat,
-            TimeoutSeconds = NormalizeTimeoutSeconds(_defaults.TimeoutSeconds, 90)
+            TimeoutSeconds = NormalizeTimeoutSeconds(_defaults.TimeoutSeconds, 120)
         };
     }
 
@@ -655,7 +655,7 @@ public sealed class UserOpenAiSettingsService
 
     private static int NormalizeTimeoutSeconds(int? value, int fallback)
     {
-        return Math.Clamp(value ?? fallback, 5, 600);
+        return Math.Clamp(Math.Max(value ?? fallback, 120), 120, 600);
     }
 
     private static string? GetNullableString(MySqlDataReader reader, string columnName)
