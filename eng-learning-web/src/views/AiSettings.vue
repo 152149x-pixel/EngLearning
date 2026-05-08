@@ -89,12 +89,30 @@
               <div class="field-grid">
                 <label class="field">
                   <span>Male Voice</span>
-                  <input v-model="speechForm.maleVoice" type="text" placeholder="male voice id">
+                  <select v-model="speechForm.maleVoice">
+                    <option value="">使用服务默认男声</option>
+                    <option
+                      v-for="voice in maleVoiceOptions"
+                      :key="voice.id"
+                      :value="voice.id"
+                    >
+                      {{ voice.name }}{{ voice.gender ? ` · ${voice.gender}` : '' }}
+                    </option>
+                  </select>
                 </label>
 
                 <label class="field">
                   <span>Female Voice</span>
-                  <input v-model="speechForm.femaleVoice" type="text" placeholder="female voice id">
+                  <select v-model="speechForm.femaleVoice">
+                    <option value="">使用服务默认女声</option>
+                    <option
+                      v-for="voice in femaleVoiceOptions"
+                      :key="voice.id"
+                      :value="voice.id"
+                    >
+                      {{ voice.name }}{{ voice.gender ? ` · ${voice.gender}` : '' }}
+                    </option>
+                  </select>
                 </label>
 
                 <label class="field">
@@ -420,6 +438,18 @@ const selectedAiProviderId = ref('default')
 
 const selectedSpeechProvider = computed<SpeechProviderOption | null>(() => {
   return speechCatalog.value?.providers.find((provider) => provider.id === speechForm.providerId) ?? null
+})
+
+const maleVoiceOptions = computed(() => {
+  const voices = selectedSpeechProvider.value?.voices ?? []
+  const maleVoices = voices.filter((voice) => voice.gender?.toLowerCase() === 'male')
+  return maleVoices.length ? maleVoices : voices
+})
+
+const femaleVoiceOptions = computed(() => {
+  const voices = selectedSpeechProvider.value?.voices ?? []
+  const femaleVoices = voices.filter((voice) => voice.gender?.toLowerCase() === 'female')
+  return femaleVoices.length ? femaleVoices : voices
 })
 
 const selectedAiProvider = computed<AiProviderFormState | null>(() => {
