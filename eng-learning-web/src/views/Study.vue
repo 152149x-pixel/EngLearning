@@ -656,7 +656,7 @@ const getAudioUrl = (url: string) => {
     return url;
   }
 
-  return `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5071'}${url}`;
+  return `${import.meta.env.VITE_API_BASE_URL || ''}${url}`;
 };
 
 const getActiveReadingText = () => {

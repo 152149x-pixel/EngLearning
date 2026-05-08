@@ -745,7 +745,7 @@ const testSelectedAiProvider = async () => {
 }
 
 const playVoicePreview = (url: string) => {
-  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5071'
+  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || ''
   const audio = new Audio(url.startsWith('http') ? url : `${apiBaseUrl}${url}`)
   audio.play().catch((error) => {
     speechError.value = error?.message || '试听失败'

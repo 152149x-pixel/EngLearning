@@ -189,7 +189,7 @@ import { waitForGenerationJob } from '../composables/useGenerationJob';
 import type { GenerationJobAccepted, ListeningPractice, ListeningPracticeSummary } from '../types/api';
 import { ArrowLeft, Headphones, LoaderCircle, Sparkles, Volume2 } from 'lucide-vue-next';
 
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5071';
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
 
 const viewMode = ref<'list' | 'empty' | 'generate' | 'player'>('list');
 const loading = ref(false);

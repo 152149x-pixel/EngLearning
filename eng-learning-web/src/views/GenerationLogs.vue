@@ -158,7 +158,7 @@ import api from '../api/client';
 import type { GenerationJobDetail, GenerationJobSummary } from '../types/api';
 import { AlertTriangle, ChevronRight, ClipboardList, RefreshCw } from 'lucide-vue-next';
 
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5071';
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
 
 const loading = ref(false);
 const detailLoading = ref(false);
