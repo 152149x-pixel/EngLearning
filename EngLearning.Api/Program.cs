@@ -124,6 +124,7 @@ app.UseSwaggerUI(options =>
 });
 
 app.UseCors("frontend");
+app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseExceptionHandler(exceptionApp =>
 {
@@ -183,7 +184,7 @@ app.Use(async (context, next) =>
     await next(context);
 });
 
-app.MapGet("/", (DatabaseInitializationState databaseState) =>
+app.MapGet("/api/info", (DatabaseInitializationState databaseState) =>
 {
     var snapshot = databaseState.GetSnapshot();
 
@@ -239,5 +240,7 @@ app.MapPracticeEndpoints();
 app.MapListeningPracticeEndpoints();
 app.MapWritingPracticeEndpoints();
 app.MapGenerationJobEndpoints();
+
+app.MapFallbackToFile("index.html");
 
 await app.RunAsync();
