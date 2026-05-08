@@ -349,8 +349,8 @@ const genForm = reactive({
   difficultyLevel: 2,
   genre: 'daily conversation',
   topic: '',
-  length: 'medium',
-  outputMode: 'both'
+  length: 'short',
+  outputMode: 'article'
 });
 
 const normalizeArticle = (data: ArticleDetail | GenerateArticleResponse): ArticleDetail => {
@@ -393,15 +393,15 @@ const toggleWord = (id: number) => {
   const idx = selectedWordIds.value.indexOf(id);
   if (idx > -1) {
     selectedWordIds.value.splice(idx, 1);
-  } else if (selectedWordIds.value.length < 50) {
+  } else if (selectedWordIds.value.length < 20) {
     selectedWordIds.value.push(id);
   } else {
-    alert('Max 50 words allowed');
+    alert('Max 20 words allowed');
   }
 };
 
 const selectAllWords = () => {
-  selectedWordIds.value = drawnWords.value.slice(0, 50).map((word) => word.id);
+  selectedWordIds.value = drawnWords.value.slice(0, 20).map((word) => word.id);
 };
 
 const handleGenerate = async () => {
