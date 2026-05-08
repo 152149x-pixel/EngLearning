@@ -250,7 +250,11 @@ public sealed class OpenAiArticleService
         string promptText,
         string requirements,
         string sampleEssay,
+        string sampleTranslation,
         string userEssay,
+        bool viewedSampleEssay,
+        bool usedOtherReference,
+        string? referenceNote,
         int difficultyLevel,
         int wordCount,
         CancellationToken cancellationToken)
@@ -262,7 +266,11 @@ public sealed class OpenAiArticleService
             promptText,
             requirements,
             sampleEssay,
+            sampleTranslation,
             userEssay,
+            viewedSampleEssay,
+            usedOtherReference,
+            referenceNote,
             StudyGenerationOptions.NormalizeDifficultyLevel(difficultyLevel),
             StudyGenerationOptions.NormalizeWritingWordCount(wordCount, difficultyLevel));
         var (openAiResponseId, outputText) = await RequestTextAsync(
@@ -564,13 +572,14 @@ public sealed class OpenAiArticleService
         builder.AppendLine($"Target word count: about {wordCount} English words.");
         builder.AppendLine("Rules:");
         builder.AppendLine("1. Return JSON only.");
-        builder.AppendLine("2. JSON root fields must be: title, prompt, requirements, sampleEssay, sampleAnalysis.");
+        builder.AppendLine("2. JSON root fields must be: title, prompt, requirements, sampleEssay, sampleTranslation, sampleAnalysis.");
         builder.AppendLine("3. If a writing prompt was provided, preserve its core task and make it clearer if needed.");
         builder.AppendLine("4. If no writing prompt was provided, generate a complete writing prompt suitable for the topic, genre, and difficulty.");
         builder.AppendLine("5. requirements must be Simplified Chinese guidance that states task type, key points, length, and scoring focus.");
         builder.AppendLine("6. sampleEssay must be a natural English model essay at the requested difficulty and approximate word count.");
-        builder.AppendLine("7. sampleAnalysis must be in Simplified Chinese and explain structure, useful phrases, grammar, and why the model answer is strong.");
-        builder.AppendLine("8. Avoid fabricated precise facts, fake quotes, or unverifiable statistics.");
+        builder.AppendLine("7. sampleTranslation must be a full Simplified Chinese translation of sampleEssay.");
+        builder.AppendLine("8. sampleAnalysis must be in Simplified Chinese and explain structure, useful phrases, grammar, and why the model answer is strong.");
+        builder.AppendLine("9. Avoid fabricated precise facts, fake quotes, or unverifiable statistics.");
 
         return builder.ToString();
     }
@@ -580,7 +589,11 @@ public sealed class OpenAiArticleService
         string promptText,
         string requirements,
         string sampleEssay,
+        string sampleTranslation,
         string userEssay,
+        bool viewedSampleEssay,
+        bool usedOtherReference,
+        string? referenceNote,
         int difficultyLevel,
         int wordCount)
     {
@@ -596,19 +609,34 @@ public sealed class OpenAiArticleService
         builder.AppendLine(requirements);
         builder.AppendLine("Reference sample essay:");
         builder.AppendLine(sampleEssay);
+        if (!string.IsNullOrWhiteSpace(sampleTranslation))
+        {
+            builder.AppendLine("Reference sample essay Chinese translation:");
+            builder.AppendLine(sampleTranslation);
+        }
+        builder.AppendLine("Learner reference-use declaration:");
+        builder.AppendLine($"Viewed the sample essay before/during writing: {(viewedSampleEssay ? "yes" : "no")}");
+        builder.AppendLine($"Used other references before/during writing: {(usedOtherReference ? "yes" : "no")}");
+        if (!string.IsNullOrWhiteSpace(referenceNote))
+        {
+            builder.AppendLine("Learner reference note:");
+            builder.AppendLine(referenceNote.Trim());
+        }
         builder.AppendLine("Learner essay:");
         builder.AppendLine(userEssay);
         builder.AppendLine("Output requirements:");
         builder.AppendLine("1. Return JSON only.");
         builder.AppendLine("2. JSON root fields must be: score, overallFeedback, correctedEssay, errors.");
         builder.AppendLine("3. score must be an integer from 0 to 100, judging task completion, organization, grammar, vocabulary, coherence, and difficulty fit.");
-        builder.AppendLine("4. overallFeedback must be Simplified Chinese, concise but specific.");
-        builder.AppendLine("5. correctedEssay must be a polished English version preserving the learner's meaning as much as possible.");
-        builder.AppendLine("6. errors must be an array of concrete problems. Each item must contain: orderIndex, errorType, original, correction, explanation.");
-        builder.AppendLine("7. errorType should be grammar, vocabulary, spelling, punctuation, structure, coherence, or task_response.");
-        builder.AppendLine("8. original must quote the problematic learner text fragment. correction must provide the improved English fragment.");
-        builder.AppendLine("9. explanation must be in Simplified Chinese and explain why it is wrong or weak.");
-        builder.AppendLine("10. If the essay is very short or off-topic, still mark task_response and organization problems.");
+        builder.AppendLine("4. If the learner viewed the sample essay or used other references, account for that when judging independence and originality. Do not punish automatically, but lower the score if the essay appears copied, paraphrased too closely, or above the learner's declared difficulty because of references.");
+        builder.AppendLine("5. Mention the reference-use declaration in overallFeedback and explain how it affected the score.");
+        builder.AppendLine("6. overallFeedback must be Simplified Chinese, concise but specific.");
+        builder.AppendLine("7. correctedEssay must be a polished English version preserving the learner's meaning as much as possible.");
+        builder.AppendLine("8. errors must be an array of concrete problems. Each item must contain: orderIndex, errorType, original, correction, explanation.");
+        builder.AppendLine("9. errorType should be grammar, vocabulary, spelling, punctuation, structure, coherence, task_response, or originality.");
+        builder.AppendLine("10. original must quote the problematic learner text fragment. correction must provide the improved English fragment.");
+        builder.AppendLine("11. explanation must be in Simplified Chinese and explain why it is wrong or weak.");
+        builder.AppendLine("12. If the essay is very short or off-topic, still mark task_response and organization problems.");
 
         return builder.ToString();
     }
@@ -678,7 +706,7 @@ public sealed class OpenAiArticleService
             ["model"] = options.Model,
             ["instructions"] = systemPrompt,
             ["input"] = prompt,
-            ["max_output_tokens"] = Math.Clamp(options.MaxTokens, 200, 24000),
+            ["max_output_tokens"] = Math.Clamp(options.MaxTokens, 200, 25600),
             ["stream"] = false
         };
         if (useJsonResponseFormat)
@@ -714,7 +742,7 @@ public sealed class OpenAiArticleService
                 new { role = "user", content = prompt }
             },
             ["temperature"] = options.Temperature,
-            ["max_tokens"] = Math.Clamp(options.MaxTokens, 200, 24000),
+            ["max_tokens"] = Math.Clamp(options.MaxTokens, 200, 25600),
             ["stream"] = false
         };
         if (useJsonResponseFormat)
@@ -999,6 +1027,7 @@ public sealed class OpenAiArticleService
             var prompt = TryGetStringProperty(root, "prompt", "topic", "task");
             var requirements = TryGetStringProperty(root, "requirements", "instructions", "criteria") ?? string.Empty;
             var sampleEssay = TryGetStringProperty(root, "sampleEssay", "modelEssay", "essay", "sample");
+            var sampleTranslation = TryGetStringProperty(root, "sampleTranslation", "translation", "sampleEssayTranslation", "modelEssayTranslation", "chineseTranslation") ?? string.Empty;
             var sampleAnalysis = TryGetStringProperty(root, "sampleAnalysis", "analysis", "explanation") ?? string.Empty;
 
             if (string.IsNullOrWhiteSpace(prompt))
@@ -1011,11 +1040,17 @@ public sealed class OpenAiArticleService
                 throw new AppException(StatusCodes.Status502BadGateway, "AI writing response does not contain a sample essay.");
             }
 
+            if (string.IsNullOrWhiteSpace(sampleTranslation))
+            {
+                throw new AppException(StatusCodes.Status502BadGateway, "AI writing response does not contain a sample translation.");
+            }
+
             return new GeneratedWritingPractice(
                 string.IsNullOrWhiteSpace(title) ? "AI Writing Practice" : title.Trim(),
                 prompt.Trim(),
                 requirements.Trim(),
                 sampleEssay.Trim(),
+                sampleTranslation.Trim(),
                 sampleAnalysis.Trim(),
                 null,
                 outputText.Trim());

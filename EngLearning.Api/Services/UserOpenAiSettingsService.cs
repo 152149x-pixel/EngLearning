@@ -645,7 +645,7 @@ public sealed class UserOpenAiSettingsService
 
     private static int NormalizeMaxTokens(int? value, int fallback)
     {
-        return Math.Clamp(value ?? fallback, 200, 24000);
+        return Math.Clamp(value ?? fallback, 200, 25600);
     }
 
     private static double NormalizeTemperature(double? value, double fallback)

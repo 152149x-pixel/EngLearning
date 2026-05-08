@@ -234,7 +234,7 @@ public sealed class CurrentAffairsSearchSkill
             ["model"] = options.Model,
             ["instructions"] = systemPrompt,
             ["input"] = prompt,
-            ["max_output_tokens"] = Math.Clamp(options.MaxTokens, 200, 24000),
+            ["max_output_tokens"] = Math.Clamp(options.MaxTokens, 200, 25600),
             ["stream"] = false
         };
         if (options.UseJsonResponseFormat)
@@ -269,7 +269,7 @@ public sealed class CurrentAffairsSearchSkill
                 new { role = "user", content = prompt }
             },
             ["temperature"] = options.Temperature,
-            ["max_tokens"] = Math.Clamp(options.MaxTokens, 200, 24000),
+            ["max_tokens"] = Math.Clamp(options.MaxTokens, 200, 25600),
             ["stream"] = false
         };
         if (options.UseJsonResponseFormat)
@@ -610,7 +610,7 @@ public sealed class CurrentAffairsSearchSkill
             Model = string.IsNullOrWhiteSpace(options.Model) ? "gpt-4.1" : options.Model.Trim(),
             ApiFormat = string.IsNullOrWhiteSpace(options.ApiFormat) ? "Responses" : options.ApiFormat.Trim(),
             EndpointPath = options.EndpointPath?.Trim() ?? string.Empty,
-            MaxTokens = Math.Clamp(options.MaxTokens, 200, 24000),
+            MaxTokens = Math.Clamp(options.MaxTokens, 200, 25600),
             Temperature = Math.Clamp(options.Temperature, 0, 2),
             UseJsonResponseFormat = options.UseJsonResponseFormat,
             TimeoutSeconds = Math.Clamp(options.TimeoutSeconds, 5, 600)

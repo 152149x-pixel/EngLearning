@@ -280,9 +280,9 @@
                 </button>
               </div>
               
-              <div v-if="getResult(q.id)" class="explanation-box fade-in">
-                <div class="correct-answer">正确答案: <strong>{{ getResult(q.id)?.correctAnswer }}</strong></div>
-                <p class="explanation">{{ getResult(q.id)?.explanation }}</p>
+              <div v-if="getResult(q.id) || q.explanation" class="explanation-box fade-in">
+                <div class="correct-answer">Correct answer: <strong>{{ getResult(q.id)?.correctAnswer || q.correctAnswer }}</strong></div>
+                <p class="explanation">{{ getResult(q.id)?.explanation || q.explanation }}</p>
               </div>
             </div>
           </div>
@@ -372,9 +372,9 @@
                   <span class="opt-text">{{ opt.text }}</span>
                 </button>
               </div>
-              <div v-if="getCurrentAffairsResult(q.id)" class="explanation-box fade-in">
-                <div class="correct-answer">正确答案: <strong>{{ getCurrentAffairsResult(q.id)?.correctAnswer }}</strong></div>
-                <p class="explanation">{{ getCurrentAffairsResult(q.id)?.explanation }}</p>
+              <div v-if="getCurrentAffairsResult(q.id) || q.explanation" class="explanation-box fade-in">
+                <div class="correct-answer">Correct answer: <strong>{{ getCurrentAffairsResult(q.id)?.correctAnswer || q.correctAnswer }}</strong></div>
+                <p class="explanation">{{ getCurrentAffairsResult(q.id)?.explanation || q.explanation }}</p>
               </div>
             </div>
           </div>
@@ -1174,5 +1174,121 @@ onMounted(() => {
 
 @media (max-width: 600px) {
   .form-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 767px) {
+  .practice-center { max-width: 100%; }
+  .page-header {
+    margin-bottom: 14px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .page-header h1 { font-size: 1.3rem; line-height: 1.25; margin-bottom: 2px; }
+  .page-header p { font-size: 0.82rem; }
+  .header-left { gap: 8px; flex-wrap: wrap; }
+
+  .modules-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .module-card {
+    padding: 12px;
+    gap: 10px;
+    border-radius: 14px;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+  }
+  .module-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+  }
+  .module-icon svg { width: 22px; height: 22px; }
+  .module-info h3 { font-size: 0.92rem; margin-bottom: 2px; }
+  .module-info p { font-size: 0.72rem; line-height: 1.4; }
+  .arrow { display: none; }
+
+  .headlines-box {
+    margin-bottom: 12px;
+    padding: 10px;
+  }
+  .headlines-box ul { padding-left: 16px; font-size: 0.85rem; }
+
+  .recent-section {
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .section-header h2 { font-size: 1rem; }
+  .recent-item {
+    padding: 10px 12px;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .type-badge { font-size: 0.65rem; padding: 3px 6px; }
+  .recent-item .title { font-size: 0.85rem; }
+  .recent-item .date { font-size: 0.72rem; }
+
+  .practice-grid { grid-template-columns: 1fr; gap: 10px; }
+  .practice-card { padding: 14px; border-radius: 14px; }
+  .practice-card h3 { font-size: 1rem; }
+  .topic { font-size: 0.82rem; margin-bottom: 10px; }
+
+  .generate-card {
+    padding: 14px;
+    border-radius: 14px;
+    max-width: 100%;
+  }
+  .form-grid { grid-template-columns: 1fr; gap: 12px; }
+  .form-group label { font-size: 0.82rem; }
+  .form-group input, .form-group select { padding: 10px; }
+  .generate-actions {
+    margin-top: 14px;
+    flex-direction: column-reverse;
+    gap: 8px;
+  }
+  .generate-actions .btn { width: 100%; }
+
+  /* Player view */
+  .player-view { height: auto; }
+  .player-layout {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    height: auto;
+  }
+  .pane-header { padding: 12px; gap: 8px; flex-wrap: wrap; }
+  .title-area h2 { font-size: 1rem; }
+  .passage-content { padding: 14px; }
+  .text-body { font-size: 1rem; line-height: 1.7; margin-bottom: 16px; }
+
+  .questions-scroll {
+    padding: 12px;
+    gap: 14px;
+  }
+  .question-prompt { font-size: 0.92rem; }
+  .options-grid { gap: 8px; }
+  .option-btn {
+    padding: 9px 10px;
+    gap: 8px;
+    font-size: 0.88rem;
+  }
+  .opt-idx { width: 22px; height: 22px; font-size: 0.75rem; }
+  .explanation-box { padding: 8px 10px; font-size: 0.82rem; }
+
+  .pane-footer { padding: 12px; }
+  .score-summary { gap: 12px; flex-wrap: wrap; }
+  .score-circle { width: 54px; height: 54px; }
+  .score-circle .num { font-size: 1.2rem; }
+  .score-circle .label { font-size: 0.6rem; }
+  .full-btn { padding: 11px; font-size: 0.95rem; }
+
+  .icon-btn { width: 34px; height: 34px; }
+  .icon-btn svg { width: 16px; height: 16px; }
+  .btn { padding: 8px 12px; font-size: 0.85rem; gap: 6px; }
+  .empty-state, .loading-state { padding: 48px 0; }
+}
+
+@media (max-width: 400px) {
+  .modules-grid { grid-template-columns: 1fr; }
 }
 </style>

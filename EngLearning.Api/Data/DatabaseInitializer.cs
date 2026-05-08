@@ -40,6 +40,15 @@ public sealed class DatabaseInitializer
         await EnsureColumnAsync(connection, "user_speech_settings", "male_voice", "VARCHAR(120) NULL", cancellationToken);
         await EnsureColumnAsync(connection, "user_speech_settings", "female_voice", "VARCHAR(120) NULL", cancellationToken);
         await EnsureColumnAsync(connection, "generated_audio", "provider_id", "VARCHAR(40) NOT NULL DEFAULT 'mimo'", cancellationToken);
+        await EnsureColumnAsync(connection, "generation_jobs", "model_source_id", "VARCHAR(80) NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "generation_jobs", "model_source_name", "VARCHAR(120) NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "generation_jobs", "model_name", "VARCHAR(120) NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "writing_practices", "sample_translation", "LONGTEXT NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "writing_practices", "submitted_sample_essay", "LONGTEXT NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "writing_practices", "submitted_sample_translation", "LONGTEXT NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "writing_practices", "viewed_sample_essay", "TINYINT(1) NOT NULL DEFAULT 0", cancellationToken);
+        await EnsureColumnAsync(connection, "writing_practices", "used_other_reference", "TINYINT(1) NOT NULL DEFAULT 0", cancellationToken);
+        await EnsureColumnAsync(connection, "writing_practices", "reference_note", "LONGTEXT NULL", cancellationToken);
         await EnsureColumnAsync(connection, "current_affairs_readings", "article_index", "INT NOT NULL DEFAULT 1", cancellationToken);
         await DropIndexIfExistsAsync(connection, "current_affairs_readings", "ux_current_affairs_reading_day", cancellationToken);
         await EnsureIndexAsync(connection, "current_affairs_readings", "ix_current_affairs_day_index", "KEY ix_current_affairs_day_index (reading_day, article_index)", cancellationToken);
@@ -81,6 +90,9 @@ public sealed class DatabaseInitializer
             job_type VARCHAR(40) NOT NULL,
             status VARCHAR(20) NOT NULL,
             title VARCHAR(200) NULL,
+            model_source_id VARCHAR(80) NULL,
+            model_source_name VARCHAR(120) NULL,
+            model_name VARCHAR(120) NULL,
             request_payload_json LONGTEXT NOT NULL,
             result_payload_json LONGTEXT NULL,
             result_resource_type VARCHAR(40) NULL,
@@ -421,9 +433,15 @@ public sealed class DatabaseInitializer
             prompt_text LONGTEXT NOT NULL,
             requirements LONGTEXT NOT NULL,
             sample_essay LONGTEXT NOT NULL,
+            sample_translation LONGTEXT NULL,
             sample_analysis LONGTEXT NOT NULL,
             status VARCHAR(20) NOT NULL,
             user_essay LONGTEXT NULL,
+            submitted_sample_essay LONGTEXT NULL,
+            submitted_sample_translation LONGTEXT NULL,
+            viewed_sample_essay TINYINT(1) NOT NULL DEFAULT 0,
+            used_other_reference TINYINT(1) NOT NULL DEFAULT 0,
+            reference_note LONGTEXT NULL,
             score INT NULL,
             overall_feedback LONGTEXT NULL,
             corrected_essay LONGTEXT NULL,

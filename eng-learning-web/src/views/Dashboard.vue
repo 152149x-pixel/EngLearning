@@ -453,4 +453,72 @@ onMounted(fetchStats);
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
 }
+@media (max-width: 767px) {
+  .dashboard-page { gap: 14px; }
+  .page-header { gap: 8px; flex-wrap: wrap; }
+  .page-header h1 { font-size: 1.25rem; line-height: 1.25; }
+  .page-header p { font-size: 0.85rem; }
+  .date-display {
+    padding: 6px 10px;
+    font-size: 0.75rem;
+    border-radius: 10px;
+  }
+  .date-display svg { width: 14px; height: 14px; }
+  .loading-state, .error-state { padding: 48px 0; }
+  .stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .stats-card {
+    padding: 12px;
+    gap: 10px;
+    border-radius: 14px;
+  }
+  .card-icon {
+    width: 36px;
+    height: 36px;
+  }
+  .card-icon svg { width: 18px; height: 18px; }
+  .card-content h3 { font-size: 0.7rem; }
+  .stat-value { font-size: 1.15rem; margin-bottom: 6px; }
+  .stat-value span { font-size: 0.75rem; }
+  .stat-footer { font-size: 0.65rem; }
+  .progress-bar-container { height: 4px; }
+  .chart-card, .actions-card {
+    grid-column: span 2;
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .chart-card h3, .actions-card h3 {
+    font-size: 0.95rem;
+    margin-bottom: 12px;
+  }
+  .activity-chart {
+    height: 140px;
+    padding: 0 4px;
+    gap: 6px;
+  }
+  .bar-group { height: 110px; }
+  .bar { width: 8px; }
+  .day-label { font-size: 0.65rem; }
+  .chart-legend { gap: 14px; margin-top: 10px; }
+  .legend-item { font-size: 0.7rem; }
+  .action-buttons {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .action-btn {
+    padding: 10px 6px;
+    font-size: 0.78rem;
+    gap: 4px;
+    border-radius: 10px;
+  }
+  .action-btn svg { width: 16px; height: 16px; }
+}
+
+@media (max-width: 380px) {
+  .stats-grid { grid-template-columns: 1fr 1fr; }
+  .stats-card { padding: 10px; gap: 8px; }
+  .stat-value { font-size: 1rem; }
+}
 </style>

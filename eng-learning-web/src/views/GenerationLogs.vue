@@ -33,6 +33,9 @@
           <option value="writing_practice">作文练习</option>
           <option value="speech_audio">语音生成</option>
           <option value="word_ai_select">AI 选词</option>
+          <option value="ai_model_test">AI Model Test</option>
+          <option value="ai_practice_review">AI Practice Review</option>
+          <option value="writing_evaluation">Writing Evaluation</option>
         </select>
       </label>
 
@@ -79,6 +82,7 @@
             </div>
             <div class="job-meta">
               <span>{{ typeLabel(job.jobType) }}</span>
+              <span v-if="job.modelName" class="model-chip">{{ job.modelSourceName || 'Model' }} / {{ job.modelName }}</span>
               <span>#{{ job.jobId }}</span>
               <span>{{ formatDate(job.createdAt) }}</span>
               <span v-if="job.durationMs != null">{{ formatDuration(job.durationMs) }}</span>
@@ -110,6 +114,8 @@
           </div>
 
           <div class="info-grid">
+            <div><label>生成模型</label><span>{{ selectedDetail.modelName || '-' }}</span></div>
+            <div><label>Provider</label><span>{{ selectedDetail.modelSourceName || selectedDetail.modelSourceId || '-' }}</span></div>
             <div><label>创建</label><span>{{ formatDate(selectedDetail.createdAt) }}</span></div>
             <div><label>开始</label><span>{{ selectedDetail.startedAt ? formatDate(selectedDetail.startedAt) : '-' }}</span></div>
             <div><label>完成</label><span>{{ selectedDetail.completedAt ? formatDate(selectedDetail.completedAt) : '-' }}</span></div>
@@ -235,6 +241,9 @@ const typeLabel = (type: string) => ({
   writing_practice: '作文练习',
   speech_audio: '语音生成',
   word_ai_select: 'AI 选词',
+  ai_model_test: 'AI Model Test',
+  ai_practice_review: 'AI Practice Review',
+  writing_evaluation: 'Writing Evaluation',
 }[type] || type);
 
 const formatDate = (value?: string | null) => {
@@ -410,6 +419,14 @@ onUnmounted(() => {
   font-size: 0.85rem;
 }
 
+.model-chip {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--primary);
+}
+
 .status-badge {
   flex-shrink: 0;
   padding: 4px 10px;
@@ -559,6 +576,70 @@ onUnmounted(() => {
 
   .info-grid {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 767px) {
+  .generation-logs-page { gap: 14px; }
+  .page-header { gap: 8px; flex-direction: column; align-items: stretch; }
+  .page-header h1 { font-size: 1.3rem; line-height: 1.25; margin-bottom: 2px; }
+  .page-header p { font-size: 0.82rem; }
+
+  .toolbar {
+    padding: 12px;
+    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .toolbar label { min-width: 0; gap: 6px; font-size: 0.85rem; }
+  .toolbar select { padding: 8px 10px; }
+  .limit-field { min-width: 0; }
+  .refresh-state {
+    margin-left: 0;
+    padding-bottom: 0;
+    font-size: 0.82rem;
+  }
+
+  .logs-layout {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .jobs-panel, .detail-panel {
+    min-height: auto;
+    border-radius: 14px;
+  }
+  .job-row {
+    padding: 12px;
+    gap: 10px;
+  }
+  .job-title-line { gap: 8px; }
+  .job-meta {
+    font-size: 0.78rem;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .status-badge { font-size: 0.68rem; padding: 3px 7px; }
+
+  .detail-panel { padding: 14px; }
+  .detail-content { gap: 12px; }
+  .detail-header { gap: 8px; flex-wrap: wrap; }
+  .icon-btn { width: 34px; height: 34px; }
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  .info-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 12px;
+  }
+  .info-grid label, .audio-box label, .resource-box label { font-size: 0.72rem; }
+  .error-box { padding: 10px; font-size: 0.85rem; }
+  .json-section pre {
+    max-height: 240px;
+    padding: 10px;
+    font-size: 0.75rem;
+  }
+  .empty-state {
+    min-height: 240px;
+    padding: 18px;
   }
 }
 </style>

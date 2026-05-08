@@ -1,4 +1,5 @@
 using EngLearning.Api.Data;
+using System.Collections.Concurrent;
 
 namespace EngLearning.Api.Services;
 
@@ -8,16 +9,20 @@ public sealed class GenerationJobWorker : BackgroundService
     private readonly GenerationJobQueue _queue;
     private readonly DatabaseInitializationState _databaseState;
     private readonly ILogger<GenerationJobWorker> _logger;
+    private readonly GenerationConcurrencyLimiter _concurrencyLimiter;
+    private readonly ConcurrentDictionary<Task, byte> _runningTasks = new();
 
     public GenerationJobWorker(
         IServiceScopeFactory scopeFactory,
         GenerationJobQueue queue,
         DatabaseInitializationState databaseState,
+        GenerationConcurrencyLimiter concurrencyLimiter,
         ILogger<GenerationJobWorker> logger)
     {
         _scopeFactory = scopeFactory;
         _queue = queue;
         _databaseState = databaseState;
+        _concurrencyLimiter = concurrencyLimiter;
         _logger = logger;
     }
 
@@ -28,20 +33,43 @@ public sealed class GenerationJobWorker : BackgroundService
 
         await foreach (var jobId in _queue.ReadAllAsync(stoppingToken))
         {
-            try
+            var task = ProcessJobAsync(jobId, stoppingToken);
+            _runningTasks.TryAdd(task, 0);
+            _ = task.ContinueWith(
+                completedTask => _runningTasks.TryRemove(completedTask, out _),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        await Task.WhenAll(_runningTasks.Keys);
+    }
+
+    private async Task ProcessJobAsync(long jobId, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await using var lookupScope = _scopeFactory.CreateAsyncScope();
+            var lookupService = lookupScope.ServiceProvider.GetRequiredService<GenerationJobService>();
+            var userId = await lookupService.GetJobUserIdAsync(jobId, stoppingToken);
+            if (!userId.HasValue)
             {
-                await using var scope = _scopeFactory.CreateAsyncScope();
-                var service = scope.ServiceProvider.GetRequiredService<GenerationJobService>();
+                return;
+            }
+
+            await _concurrencyLimiter.RunAsync(userId.Value, async () =>
+            {
+                await using var runScope = _scopeFactory.CreateAsyncScope();
+                var service = runScope.ServiceProvider.GetRequiredService<GenerationJobService>();
                 await service.RunJobAsync(jobId, stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception exception)
-            {
-                _logger.LogError(exception, "Generation job {JobId} failed before it could be marked.", jobId);
-            }
+            }, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Generation job {JobId} failed before it could be marked.", jobId);
         }
     }
 

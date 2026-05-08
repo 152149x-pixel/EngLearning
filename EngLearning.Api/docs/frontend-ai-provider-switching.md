@@ -20,4 +20,4 @@ This document covers the current OpenAI-compatible provider behavior.
 
 ## Max Tokens
 
-- `maxTokens` accepts `200` to `24000`.
+- `maxTokens` accepts `200` to `25600`.

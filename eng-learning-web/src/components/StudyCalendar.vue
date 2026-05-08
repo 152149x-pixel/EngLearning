@@ -100,20 +100,22 @@ const isSelected = (date: Date) => {
 
 <style scoped>
 .calendar-widget {
-  padding: var(--space-md);
+  padding: 16px;
   background: var(--bg-card);
   user-select: none;
+  max-width: 380px;
+  margin: 0 auto;
 }
 
 .calendar-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: var(--space-md);
+  margin-bottom: 12px;
 }
 
 .month-title {
-  font-weight: 800;
+  font-weight: 700;
   font-size: 1.1rem;
   color: var(--text-main);
 }
@@ -124,6 +126,8 @@ const isSelected = (date: Date) => {
   border-radius: 50%;
   background: var(--bg-app);
   color: var(--text-muted);
+  display: grid;
+  place-items: center;
 }
 
 .nav-btn:hover {
@@ -154,13 +158,13 @@ const isSelected = (date: Date) => {
 }
 
 .day-btn {
-  width: 100%;
-  height: 100%;
+  width: 40px;
+  height: 40px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-md);
+  border-radius: 8px;
   cursor: pointer;
   position: relative;
   transition: all 0.2s;
@@ -172,20 +176,21 @@ const isSelected = (date: Date) => {
 }
 
 .day-num {
-  font-weight: 700;
-  font-size: 0.95rem;
+  font-weight: 600;
+  font-size: 1rem;
 }
 
 .word-badge {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 0px;
+  right: 0px;
   background: var(--primary);
   color: white;
   font-size: 0.6rem;
   padding: 1px 4px;
   border-radius: 4px;
   font-weight: 800;
+  z-index: 1;
 }
 
 .day-btn.has-words {
@@ -208,7 +213,8 @@ const isSelected = (date: Date) => {
 }
 
 @media (max-width: 768px) {
+  .calendar-widget { max-width: 320px; }
+  .day-btn { width: 32px; height: 32px; }
   .day-num { font-size: 0.85rem; }
-  .weekday-label { font-size: 0.65rem; }
 }
 </style>

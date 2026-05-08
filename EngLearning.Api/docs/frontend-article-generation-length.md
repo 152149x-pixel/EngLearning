@@ -8,7 +8,7 @@ This document covers the updated article/dialogue generation flow for using up t
 - Every generated content block must include every selected English word or phrase at least once.
 - If `outputMode` is `both`, both the article and the dialogue are required to include every selected item.
 - Every generated article/dialogue request should send a `length` value.
-- AI provider `maxTokens` now accepts up to `24000`; extra-long article generation may automatically use a larger budget when many selected words or phrases are included.
+- AI provider `maxTokens` now accepts up to `25600`; extra-long article generation may automatically use a larger budget when many selected words or phrases are included.
 - Supported length values:
   - `short`: short article/dialogue
   - `medium`: medium article/dialogue

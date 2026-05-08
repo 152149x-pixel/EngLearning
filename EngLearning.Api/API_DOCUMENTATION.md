@@ -150,7 +150,7 @@ Authorization: Bearer {token}
 - `model`：模型名
 - `apiFormat`：`Responses` 或 `ChatCompletions`
 - `endpointPath`：可留空，留空后按 `apiFormat` 自动选默认路径
-- `maxTokens`：输出上限，服务端会限制在 `200-4000`
+- `maxTokens`：输出上限，服务端会限制在 `200-25600`
 - `temperature`：范围 `0-2`
 - `useJsonResponseFormat`：是否请求 JSON 格式输出
 - `clearApiKey`：是否清空已保存密钥

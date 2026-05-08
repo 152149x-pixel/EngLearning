@@ -81,6 +81,19 @@ public static class WordLibraryEndpoints
         .WithSummary("List words already drawn by the current user")
         .WithMetadata(new RequireBearerAuthAttribute());
 
+        endpoints.MapGet("/api/words/search", async (HttpContext httpContext, string q, int? limit, WordLibraryService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.SearchWordsAsync(q, limit ?? 20, cancellationToken));
+        })
+        .WithTags("Words")
+        .WithSummary("Search words by English or Chinese")
+        .WithMetadata(new RequireBearerAuthAttribute());
+
         return endpoints;
     }
 }

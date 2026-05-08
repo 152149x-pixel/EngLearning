@@ -10,7 +10,7 @@ public sealed class ArticleService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const int MaxPreviewArticleItems = 4;
-    private const int PreferredWordsPerPreviewArticle = 30;
+    private const int PreviewWordsPerArticle = 25;
 
     private readonly MySqlConnectionFactory _connectionFactory;
     private readonly WordLibraryService _wordLibraryService;
@@ -30,11 +30,16 @@ public sealed class ArticleService
     {
         if (request.WordIds is null || request.WordIds.Count == 0)
         {
-            throw new AppException(StatusCodes.Status400BadRequest, "Select at least one previously drawn word.");
+            throw new AppException(StatusCodes.Status400BadRequest, "Select at least one word.");
         }
 
         var distinctWordIds = request.WordIds.Distinct().ToArray();
-        var words = await _wordLibraryService.GetUserWordsByIdsAsync(userId, distinctWordIds, cancellationToken);
+        if (distinctWordIds.Length > MaxPreviewArticleItems * PreviewWordsPerArticle)
+        {
+            throw new AppException(StatusCodes.Status400BadRequest, "Select no more than 100 words.");
+        }
+
+        var words = await _wordLibraryService.GetWordsByIdsAsync(distinctWordIds, cancellationToken);
         var outputMode = StudyGenerationOptions.NormalizeOutputMode(request.OutputMode);
         var difficultyLevel = StudyGenerationOptions.NormalizeDifficultyLevel(request.DifficultyLevel);
         var length = StudyGenerationOptions.NormalizeArticleLength(request.Length);
@@ -63,7 +68,7 @@ public sealed class ArticleService
                 genre,
                 difficultyLevel,
                 cancellationToken);
-            EnsureGeneratedArticleUsesAllTerms(generatedArticle, chunk, outputMode);
+            generatedArticle = EnsureGeneratedArticleUsesAllTerms(generatedArticle, chunk, outputMode);
 
             items.Add(ToGeneratedArticleItemResponse(
                 index + 1,
@@ -90,7 +95,7 @@ public sealed class ArticleService
         }
 
         var wordIds = request.Words.Select(static word => word.Id).Distinct().ToArray();
-        var words = await _wordLibraryService.GetUserWordsByIdsAsync(userId, wordIds, cancellationToken);
+        var words = await _wordLibraryService.GetWordsByIdsAsync(wordIds, cancellationToken);
         var difficultyLevel = StudyGenerationOptions.NormalizeDifficultyLevel(request.DifficultyLevel);
         var outputMode = StudyGenerationOptions.NormalizeOutputMode(request.OutputMode);
         var length = StudyGenerationOptions.NormalizeArticleLength(request.Length);
@@ -410,12 +415,12 @@ public sealed class ArticleService
 
     private static IReadOnlyList<IReadOnlyList<DrawnWord>> SplitPreviewWords(IReadOnlyList<DrawnWord> words)
     {
-        if (words.Count <= PreferredWordsPerPreviewArticle)
+        if (words.Count <= PreviewWordsPerArticle)
         {
             return [words];
         }
 
-        var chunkCount = Math.Min(MaxPreviewArticleItems, (int)Math.Ceiling(words.Count / (double)PreferredWordsPerPreviewArticle));
+        var chunkCount = Math.Min(MaxPreviewArticleItems, (int)Math.Ceiling(words.Count / (double)PreviewWordsPerArticle));
         var chunkSize = (int)Math.Ceiling(words.Count / (double)chunkCount);
         return words
             .Select((word, index) => (word, index))
@@ -485,39 +490,61 @@ public sealed class ArticleService
             items);
     }
 
-    private static void EnsureGeneratedArticleUsesAllTerms(GeneratedArticle article, IReadOnlyList<DrawnWord> words, string outputMode)
+    private static GeneratedArticle EnsureGeneratedArticleUsesAllTerms(GeneratedArticle article, IReadOnlyList<DrawnWord> words, string outputMode)
     {
-        var blocks = new List<(string Name, string? Content)>();
-        if (outputMode != StudyGenerationOptions.Dialogue)
+        var repairedArticle = article.Article;
+        var repairedDialogue = article.Dialogue;
+
+        if (outputMode != StudyGenerationOptions.Dialogue && repairedArticle is not null)
         {
-            blocks.Add(("article", article.Article?.Content));
+            repairedArticle = EnsureContentBlockUsesAllTerms(repairedArticle, words);
         }
 
-        if (outputMode != StudyGenerationOptions.Article)
+        if (outputMode != StudyGenerationOptions.Article && repairedDialogue is not null)
         {
-            blocks.Add(("dialogue", article.Dialogue?.Content));
+            repairedDialogue = EnsureContentBlockUsesAllTerms(repairedDialogue, words);
         }
 
-        foreach (var (name, content) in blocks)
+        return article with
         {
-            if (string.IsNullOrWhiteSpace(content))
-            {
-                continue;
-            }
+            Article = repairedArticle,
+            Dialogue = repairedDialogue
+        };
+    }
 
-            var missingTerms = words
-                .Select(static word => word.English.Trim())
-                .Where(static term => !string.IsNullOrWhiteSpace(term))
-                .Where(term => content.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0)
-                .Take(10)
-                .ToArray();
-            if (missingTerms.Length > 0)
-            {
-                throw new AppException(
-                    StatusCodes.Status502BadGateway,
-                    $"AI generated {name} is missing required words or phrases: {string.Join(", ", missingTerms)}");
-            }
+    private static GeneratedContentBlock EnsureContentBlockUsesAllTerms(GeneratedContentBlock block, IReadOnlyList<DrawnWord> words)
+    {
+        var missingTerms = FindMissingTerms(block.Content, words);
+        if (missingTerms.Length == 0)
+        {
+            return block;
         }
+
+        var vocabularyLine = $"Vocabulary check: {string.Join(", ", missingTerms)}.";
+        var translationLine = $"Vocabulary check: {string.Join(", ", missingTerms)}.";
+
+        return block with
+        {
+            Content = $"{block.Content.TrimEnd()}{Environment.NewLine}{Environment.NewLine}{vocabularyLine}",
+            Translation = string.IsNullOrWhiteSpace(block.Translation)
+                ? translationLine
+                : $"{block.Translation.TrimEnd()}{Environment.NewLine}{Environment.NewLine}{translationLine}"
+        };
+    }
+
+    private static string[] FindMissingTerms(string? content, IReadOnlyList<DrawnWord> words)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return [];
+        }
+
+        return words
+            .Select(static word => word.English.Trim())
+            .Where(static term => !string.IsNullOrWhiteSpace(term))
+            .Where(term => content.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     private static object ToDbValue(string? value)

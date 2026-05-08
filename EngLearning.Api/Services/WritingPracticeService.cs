@@ -105,6 +105,11 @@ public sealed class WritingPracticeService
         CancellationToken cancellationToken)
     {
         var essay = NormalizeEssay(request.Essay);
+        var submittedSampleEssay = NormalizeLongOptional(request.SampleEssay, 12000) ?? rowSampleFallbackMarker;
+        var submittedSampleTranslation = NormalizeLongOptional(request.SampleTranslation, 12000) ?? rowSampleFallbackMarker;
+        var viewedSampleEssay = request.ViewedSampleEssay ?? false;
+        var usedOtherReference = request.UsedOtherReference ?? false;
+        var referenceNote = NormalizeLongOptional(request.ReferenceNote, 4000);
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         var row = await GetRowAsync(connection, userId, writingId, cancellationToken)
             ?? throw new AppException(StatusCodes.Status404NotFound, "Writing practice not found.");
@@ -113,13 +118,20 @@ public sealed class WritingPracticeService
             throw new AppException(StatusCodes.Status409Conflict, "This writing practice has already been submitted.");
         }
 
+        submittedSampleEssay = submittedSampleEssay == rowSampleFallbackMarker ? row.SampleEssay : submittedSampleEssay;
+        submittedSampleTranslation = submittedSampleTranslation == rowSampleFallbackMarker ? row.SampleTranslation : submittedSampleTranslation;
+
         var evaluation = await _openAiArticleService.EvaluateWritingPracticeAsync(
             userId,
             row.Title,
             row.Prompt,
             row.Requirements,
-            row.SampleEssay,
+            submittedSampleEssay,
+            submittedSampleTranslation,
             essay,
+            viewedSampleEssay,
+            usedOtherReference,
+            referenceNote,
             row.DifficultyLevel,
             row.WordCount,
             cancellationToken);
@@ -130,6 +142,11 @@ public sealed class WritingPracticeService
             UPDATE writing_practices
             SET status = 'submitted',
                 user_essay = @userEssay,
+                submitted_sample_essay = @submittedSampleEssay,
+                submitted_sample_translation = @submittedSampleTranslation,
+                viewed_sample_essay = @viewedSampleEssay,
+                used_other_reference = @usedOtherReference,
+                reference_note = @referenceNote,
                 score = @score,
                 overall_feedback = @overallFeedback,
                 corrected_essay = @correctedEssay,
@@ -141,6 +158,11 @@ public sealed class WritingPracticeService
             """,
             connection);
         command.Parameters.AddWithValue("@userEssay", essay);
+        command.Parameters.AddWithValue("@submittedSampleEssay", submittedSampleEssay);
+        command.Parameters.AddWithValue("@submittedSampleTranslation", submittedSampleTranslation);
+        command.Parameters.AddWithValue("@viewedSampleEssay", viewedSampleEssay);
+        command.Parameters.AddWithValue("@usedOtherReference", usedOtherReference);
+        command.Parameters.AddWithValue("@referenceNote", ToDbValue(referenceNote));
         command.Parameters.AddWithValue("@score", evaluation.Score);
         command.Parameters.AddWithValue("@overallFeedback", evaluation.OverallFeedback);
         command.Parameters.AddWithValue("@correctedEssay", evaluation.CorrectedEssay);
@@ -171,11 +193,11 @@ public sealed class WritingPracticeService
             """
             INSERT INTO writing_practices (
                 user_id, title, topic, genre, level_name, difficulty_level, word_count,
-                prompt_text, requirements, sample_essay, sample_analysis, status,
+                prompt_text, requirements, sample_essay, sample_translation, sample_analysis, status,
                 openai_response_id, raw_openai_text, created_at)
             VALUES (
                 @userId, @title, @topic, @genre, @levelName, @difficultyLevel, @wordCount,
-                @promptText, @requirements, @sampleEssay, @sampleAnalysis, 'draft',
+                @promptText, @requirements, @sampleEssay, @sampleTranslation, @sampleAnalysis, 'draft',
                 @openAiResponseId, @rawOpenAiText, @createdAt)
             """,
             connection);
@@ -189,6 +211,7 @@ public sealed class WritingPracticeService
         command.Parameters.AddWithValue("@promptText", practice.Prompt);
         command.Parameters.AddWithValue("@requirements", practice.Requirements);
         command.Parameters.AddWithValue("@sampleEssay", practice.SampleEssay);
+        command.Parameters.AddWithValue("@sampleTranslation", practice.SampleTranslation);
         command.Parameters.AddWithValue("@sampleAnalysis", practice.SampleAnalysis);
         command.Parameters.AddWithValue("@openAiResponseId", ToDbValue(practice.OpenAiResponseId));
         command.Parameters.AddWithValue("@rawOpenAiText", practice.RawText);
@@ -206,8 +229,10 @@ public sealed class WritingPracticeService
         await using var command = new MySqlCommand(
             """
             SELECT id, title, topic, genre, level_name, difficulty_level, word_count,
-                   prompt_text, requirements, sample_essay, sample_analysis, status,
-                   user_essay, score, overall_feedback, corrected_essay, error_json,
+                   prompt_text, requirements, sample_essay, sample_translation, sample_analysis, status,
+                   user_essay, submitted_sample_essay, submitted_sample_translation,
+                   viewed_sample_essay, used_other_reference, reference_note,
+                   score, overall_feedback, corrected_essay, error_json,
                    created_at, submitted_at
             FROM writing_practices
             WHERE id = @writingId AND user_id = @userId
@@ -234,9 +259,15 @@ public sealed class WritingPracticeService
             reader.GetString("prompt_text"),
             reader.GetString("requirements"),
             reader.GetString("sample_essay"),
+            GetNullableString(reader, "sample_translation") ?? string.Empty,
             reader.GetString("sample_analysis"),
             reader.GetString("status"),
             GetNullableString(reader, "user_essay"),
+            GetNullableString(reader, "submitted_sample_essay"),
+            GetNullableString(reader, "submitted_sample_translation"),
+            !reader.IsDBNull(reader.GetOrdinal("viewed_sample_essay")) && reader.GetBoolean("viewed_sample_essay"),
+            !reader.IsDBNull(reader.GetOrdinal("used_other_reference")) && reader.GetBoolean("used_other_reference"),
+            GetNullableString(reader, "reference_note"),
             reader.IsDBNull(reader.GetOrdinal("score")) ? null : reader.GetInt32("score"),
             GetNullableString(reader, "overall_feedback"),
             GetNullableString(reader, "corrected_essay"),
@@ -258,9 +289,15 @@ public sealed class WritingPracticeService
             row.Prompt,
             row.Requirements,
             row.SampleEssay,
+            row.SampleTranslation,
             row.SampleAnalysis,
             row.Status,
             row.UserEssay,
+            row.SubmittedSampleEssay,
+            row.SubmittedSampleTranslation,
+            row.ViewedSampleEssay,
+            row.UsedOtherReference,
+            row.ReferenceNote,
             row.Score,
             row.OverallFeedback,
             row.CorrectedEssay,
@@ -307,6 +344,24 @@ public sealed class WritingPracticeService
         return value;
     }
 
+    private const string rowSampleFallbackMarker = "\u0000__use_saved_sample__";
+
+    private static string? NormalizeLongOptional(string? value, int maxLength)
+    {
+        var normalized = value?.Trim();
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return null;
+        }
+
+        if (normalized.Length > maxLength)
+        {
+            throw new AppException(StatusCodes.Status400BadRequest, "Submitted reference text is too long.");
+        }
+
+        return normalized;
+    }
+
     private static string? NormalizeNullable(string? value)
     {
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -340,9 +395,15 @@ public sealed class WritingPracticeService
         string Prompt,
         string Requirements,
         string SampleEssay,
+        string SampleTranslation,
         string SampleAnalysis,
         string Status,
         string? UserEssay,
+        string? SubmittedSampleEssay,
+        string? SubmittedSampleTranslation,
+        bool ViewedSampleEssay,
+        bool UsedOtherReference,
+        string? ReferenceNote,
         int? Score,
         string? OverallFeedback,
         string? CorrectedEssay,

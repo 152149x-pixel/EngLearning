@@ -309,7 +309,7 @@
                   <div class="field-grid">
                     <label class="field">
                       <span>Max Tokens</span>
-                      <input v-model.number="selectedAiProvider.maxTokens" type="number" min="200" max="4000" required>
+                      <input v-model.number="selectedAiProvider.maxTokens" type="number" min="200" max="25600" required>
                     </label>
 
                     <label class="field">
@@ -1125,6 +1125,69 @@ onMounted(loadAll)
   .form-actions {
     flex-direction: column;
     align-items: stretch;
+  }
+}
+@media (max-width: 767px) {
+  .settings-page { gap: 14px; }
+  .page-header h1 { font-size: 1.3rem; line-height: 1.25; }
+  .page-header p,
+  .section-head p,
+  .multi-provider-head p,
+  .preset-top p,
+  .summary-note { font-size: 0.85rem; }
+  .section-stack { gap: 12px; }
+
+  .state-card,
+  .panel,
+  .summary-card {
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .summary-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .summary-label { font-size: 0.78rem; }
+  .summary-value { font-size: 1.05rem; margin-top: 4px; }
+  .summary-value.small { font-size: 0.92rem; }
+
+  .settings-form,
+  .multi-provider-panel,
+  .provider-editor,
+  .preset-meta { gap: 12px; }
+
+  .field-grid { grid-template-columns: 1fr; gap: 10px; }
+  .field { gap: 6px; }
+  .field span { font-size: 0.85rem; }
+  .field input, .field select { padding: 10px 12px; font-size: 0.92rem; }
+
+  .voice-slot { padding: 10px 12px; }
+  .voice-slot-name { font-size: 0.72rem; }
+
+  .provider-meta { padding: 10px 12px; gap: 4px; font-size: 0.85rem; }
+  .voice-list, .provider-tabs, .form-actions { gap: 8px; }
+  .voice-option { padding: 3px; }
+  .voice-chip { padding: 6px 10px; font-size: 0.85rem; }
+  .preview-btn { width: 30px; height: 30px; }
+  .preview-btn svg { width: 14px; height: 14px; }
+  .mini-btn { padding: 5px 7px; font-size: 0.72rem; }
+
+  .preset-grid {
+    grid-template-columns: 1fr;
+    margin-bottom: 14px;
+  }
+  .preset-card { padding: 14px; border-radius: 12px; }
+
+  .feedback { padding: 10px 12px; font-size: 0.85rem; }
+  .form-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .secondary-btn,
+  .primary-btn {
+    width: 100%;
+    padding: 11px 14px;
+    font-size: 0.92rem;
   }
 }
 </style>

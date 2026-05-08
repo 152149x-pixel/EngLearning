@@ -5,44 +5,101 @@
   --primary-light: #e0e7ff;
   --secondary: #ec4899;
   --accent: #8b5cf6;
-  
+
   --bg-app: #f8fafc;
   --bg-card: #ffffff;
   --bg-input: #f1f5f9;
-  
+
   --text-main: #1e293b;
   --text-muted: #64748b;
   --text-light: #94a3b8;
   --text-white: #ffffff;
-  
+
   --border: #e2e8f0;
   --border-focus: #cbd5e1;
-  
+
   --success: #10b981;
   --warning: #f59e0b;
   --danger: #ef4444;
-  
-  /* Spacing */
+
+  /* Spacing - desktop defaults */
   --spacing-xs: 4px;
   --spacing-sm: 8px;
   --spacing-md: 16px;
   --spacing-lg: 24px;
   --spacing-xl: 32px;
-  
+  --spacing-xxl: 48px;
+
   /* Border Radius */
   --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 20px;
   --radius-full: 9999px;
-  
+
   /* Shadows */
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
   --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-  
+
   /* Layout Constants */
   --sidebar-width: 260px;
   --bottom-nav-height: 64px;
+
+  /* Page-level paddings (used by MainLayout) - desktop */
+  --page-pad-x: var(--spacing-xl);
+  --page-pad-y: var(--spacing-xl);
+  --card-pad: var(--spacing-lg);
+  --section-gap: var(--spacing-xl);
+  --header-h1: 1.8rem;
+
+  /* Base font size */
+  font-size: 16px;
+}
+
+/* Tablet */
+@media (max-width: 1024px) {
+  :root {
+    --spacing-xl: 24px;
+    --spacing-xxl: 36px;
+    --page-pad-x: var(--spacing-lg);
+    --page-pad-y: var(--spacing-lg);
+    --section-gap: var(--spacing-lg);
+    --header-h1: 1.6rem;
+  }
+}
+
+/* Mobile - tightened density to remove dead space */
+@media (max-width: 767px) {
+  :root {
+    --spacing-xs: 3px;
+    --spacing-sm: 6px;
+    --spacing-md: 10px;
+    --spacing-lg: 14px;
+    --spacing-xl: 18px;
+    --spacing-xxl: 24px;
+
+    --radius-md: 10px;
+    --radius-lg: 14px;
+
+    --bottom-nav-height: 58px;
+
+    --page-pad-x: 12px;
+    --page-pad-y: 12px;
+    --card-pad: 14px;
+    --section-gap: 14px;
+    --header-h1: 1.25rem;
+
+    font-size: 15px;
+  }
+}
+
+/* Very small phones */
+@media (max-width: 360px) {
+  :root {
+    --page-pad-x: 10px;
+    --card-pad: 12px;
+    --header-h1: 1.15rem;
+  }
 }
 
 * {
@@ -50,6 +107,10 @@
   margin: 0;
   padding: 0;
   -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  overscroll-behavior-y: none;
 }
 
 body {
@@ -74,11 +135,12 @@ button {
   transition: all 0.2s ease;
 }
 
-input, textarea {
+input, textarea, select {
   font-family: inherit;
   border: 1px solid var(--border);
   outline: none;
   transition: border-color 0.2s;
+  font-size: 1rem;
 }
 
 input:focus {
@@ -98,6 +160,7 @@ input:focus {
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -111,4 +174,14 @@ input:focus {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-light);
+}
+
+/* Mobile-friendly tap targets, prevent iOS zoom on input focus */
+@media (max-width: 767px) {
+  input, select, textarea {
+    font-size: 16px; /* prevents iOS auto-zoom on focus */
+  }
+  button {
+    -webkit-tap-highlight-color: rgba(99, 102, 241, 0.12);
+  }
 }

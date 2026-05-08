@@ -12,7 +12,10 @@ public sealed record AiPracticeQuestionResponse(
     int OrderIndex,
     string QuestionType,
     string Prompt,
-    IReadOnlyList<ExamOptionResponse> Options);
+    IReadOnlyList<ExamOptionResponse> Options,
+    int CorrectIndex,
+    string CorrectAnswer,
+    string Explanation);
 
 public sealed record AiPracticeSummaryResponse(
     long PracticeId,
@@ -104,7 +107,10 @@ public sealed record CurrentAffairsQuestionResponse(
     int OrderIndex,
     string QuestionType,
     string Prompt,
-    IReadOnlyList<ExamOptionResponse> Options);
+    IReadOnlyList<ExamOptionResponse> Options,
+    int CorrectIndex,
+    string CorrectAnswer,
+    string Explanation);
 
 public sealed record SubmitCurrentAffairsReadingRequest(
     IReadOnlyList<CurrentAffairsAnswerRequest> Answers);

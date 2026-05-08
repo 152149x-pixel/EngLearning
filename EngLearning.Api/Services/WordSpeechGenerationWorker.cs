@@ -46,13 +46,13 @@ public sealed class WordSpeechGenerationWorker : BackgroundService
         }
 
         await using var scope = _scopeFactory.CreateAsyncScope();
-        var speechService = scope.ServiceProvider.GetRequiredService<SpeechService>();
+        var generationJobService = scope.ServiceProvider.GetRequiredService<GenerationJobService>();
 
         foreach (var word in words)
         {
             try
             {
-                await speechService.GenerateSpeechAsync(
+                await generationJobService.GenerateSpeechLoggedAsync(
                     batch.UserId,
                     new GenerateSpeechRequest(
                         ArticleId: null,

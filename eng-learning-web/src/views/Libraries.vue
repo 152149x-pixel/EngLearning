@@ -584,4 +584,70 @@ onMounted(fetchLibraries);
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
 }
+@media (max-width: 767px) {
+  .libraries-page { gap: 14px; }
+  .page-header { gap: 8px; flex-wrap: wrap; }
+  .page-header h1 { font-size: 1.25rem; line-height: 1.25; }
+  .page-header p { font-size: 0.82rem; }
+  .refresh-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .libraries-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .library-card {
+    padding: 14px;
+    gap: 10px;
+    border-radius: 14px;
+  }
+  .library-info { gap: 10px; }
+  .library-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+  .library-icon svg { width: 20px; height: 20px; }
+  .library-details h3 { font-size: 1rem; }
+  .library-details .source { font-size: 0.72rem; }
+  .progress-labels { font-size: 0.78rem; }
+  .progress-bar-container { height: 6px; }
+  .remaining { font-size: 0.7rem; }
+  .card-actions { gap: 8px; }
+  .btn { padding: 8px; font-size: 0.85rem; gap: 6px; border-radius: 10px; }
+  .btn svg { width: 16px; height: 16px; }
+
+  /* Modal compaction on mobile */
+  .modal-overlay { padding: 8px; }
+  .modal-content {
+    max-width: 100%;
+    border-radius: 14px;
+  }
+  .modal-header,
+  .modal-body,
+  .modal-footer {
+    padding: 14px;
+  }
+  .modal-body { gap: 12px; }
+  .modal-header h2 { font-size: 1.05rem; }
+  .modal-input { padding: 10px; font-size: 0.95rem; }
+  .form-group label { font-size: 0.78rem; }
+  .form-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .modal-footer { gap: 8px; }
+  .word-chips {
+    max-height: 50vh;
+    gap: 6px;
+  }
+  .word-chip { padding: 6px 10px; }
+  .word-chip .en { font-size: 0.85rem; }
+  .word-chip .zh { font-size: 0.7rem; }
+  .word-chip .example-en, .word-chip .example-zh { font-size: 0.7rem; }
+  .success-icon svg { width: 36px; height: 36px; }
+  .success-msg { margin-bottom: 10px; font-size: 0.9rem; }
+}
 </style>

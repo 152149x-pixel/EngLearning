@@ -45,14 +45,14 @@ public static class PracticeEndpoints
         })
         .WithSummary("Get a generated practice");
 
-        group.MapPost("/{practiceId:long}/submit", async (HttpContext httpContext, long practiceId, SubmitAiPracticeRequest request, AiPracticeService service, CancellationToken cancellationToken) =>
+        group.MapPost("/{practiceId:long}/submit", async (HttpContext httpContext, long practiceId, SubmitAiPracticeRequest request, GenerationJobService service, CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
             {
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.SubmitAsync(user.Id, practiceId, request, cancellationToken));
+            return Results.Ok(await service.SubmitAiPracticeLoggedAsync(user.Id, practiceId, request, cancellationToken));
         })
         .WithSummary("Submit a practice, score it, and return explanations");
 

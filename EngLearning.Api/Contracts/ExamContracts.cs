@@ -14,7 +14,10 @@ public sealed record ExamQuestionResponse(
     long WordId,
     string QuestionType,
     string Prompt,
-    IReadOnlyList<ExamOptionResponse> Options);
+    IReadOnlyList<ExamOptionResponse> Options,
+    int CorrectIndex,
+    string CorrectAnswer,
+    string Explanation);
 
 public sealed record DailyExamResponse(
     long ExamId,

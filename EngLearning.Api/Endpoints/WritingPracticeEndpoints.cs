@@ -61,7 +61,7 @@ public static class WritingPracticeEndpoints
             HttpContext httpContext,
             long writingId,
             SubmitWritingPracticeRequest request,
-            WritingPracticeService service,
+            GenerationJobService service,
             CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
@@ -69,7 +69,7 @@ public static class WritingPracticeEndpoints
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.SubmitAsync(user.Id, writingId, request, cancellationToken));
+            return Results.Ok(await service.SubmitWritingPracticeLoggedAsync(user.Id, writingId, request, cancellationToken));
         })
         .WithSummary("Submit an essay, score it, and mark errors");
 

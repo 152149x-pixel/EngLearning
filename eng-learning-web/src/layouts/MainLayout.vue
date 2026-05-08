@@ -6,9 +6,9 @@
         <div class="logo-icon">E</div>
         <span>EngLearning</span>
       </div>
-      
+
       <nav class="nav-links">
-        <router-link to="/" class="nav-item">
+        <router-link to="/" class="nav-item" exact>
           <LayoutDashboard :size="20" />
           <span>{{ $t('common.dashboard') }}</span>
         </router-link>
@@ -63,9 +63,15 @@
       <header class="mobile-header" v-if="isMobile">
         <div class="logo-small">E</div>
         <h1>{{ currentRouteName }}</h1>
-        <div class="user-avatar-small">{{ userInitial }}</div>
+        <div class="header-actions">
+          <LanguageSwitcher class="header-lang" />
+          <button @click="handleLogout" class="header-logout" title="Sign out">
+            <LogOut :size="16" />
+          </button>
+          <div class="user-avatar-small">{{ userInitial }}</div>
+        </div>
       </header>
-      
+
       <div class="page-container">
         <router-view v-slot="{ Component }">
           <transition name="fade" mode="out-in">
@@ -77,36 +83,36 @@
 
     <!-- Mobile Bottom Navigation -->
     <nav class="bottom-nav" v-if="isMobile">
-      <router-link to="/" class="bottom-nav-item">
-        <LayoutDashboard :size="24" />
+      <router-link to="/" class="bottom-nav-item" exact>
+        <LayoutDashboard :size="20" />
         <span>Home</span>
       </router-link>
       <router-link to="/libraries" class="bottom-nav-item">
-        <Library :size="24" />
+        <Library :size="20" />
         <span>Library</span>
       </router-link>
       <router-link to="/study" class="bottom-nav-item">
-        <BookOpen :size="24" />
+        <BookOpen :size="20" />
         <span>Study</span>
       </router-link>
       <router-link to="/exam" class="bottom-nav-item">
-        <ClipboardCheck :size="24" />
+        <ClipboardCheck :size="20" />
         <span>{{ $t('common.exam') }}</span>
       </router-link>
       <router-link to="/listening" class="bottom-nav-item">
-        <Headphones :size="24" />
+        <Headphones :size="20" />
         <span>Listen</span>
       </router-link>
       <router-link to="/writing" class="bottom-nav-item">
-        <PenLine :size="24" />
+        <PenLine :size="20" />
         <span>Write</span>
       </router-link>
       <router-link to="/generation-logs" class="bottom-nav-item">
-        <ClipboardList :size="24" />
+        <ClipboardList :size="20" />
         <span>Logs</span>
       </router-link>
       <router-link to="/settings" class="bottom-nav-item">
-        <SlidersHorizontal :size="24" />
+        <SlidersHorizontal :size="20" />
         <span>Settings</span>
       </router-link>
     </nav>
@@ -118,10 +124,10 @@ import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
 import LanguageSwitcher from '../components/LanguageSwitcher.vue';
-import { 
-  LayoutDashboard, 
-  Library, 
-  BookOpen, 
+import {
+  LayoutDashboard,
+  Library,
+  BookOpen,
   ClipboardCheck,
   ClipboardList,
   Headphones,
@@ -168,7 +174,7 @@ const handleLogout = () => {
   min-height: 100vh;
 }
 
-/* Sidebar Styling */
+/* Sidebar Styling (desktop) */
 .sidebar {
   width: var(--sidebar-width);
   background: var(--bg-card);
@@ -290,7 +296,7 @@ const handleLogout = () => {
 }
 
 .page-container {
-  padding: var(--spacing-xl);
+  padding: var(--page-pad-y) var(--page-pad-x);
   max-width: 1200px;
   margin: 0 auto;
   width: 100%;
@@ -302,20 +308,21 @@ const handleLogout = () => {
     margin-left: 0;
     margin-bottom: var(--bottom-nav-height);
   }
-  
+
   .mobile-header {
-    height: 64px;
+    height: 50px;
     background: var(--bg-card);
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 var(--spacing-lg);
+    padding: 0 12px;
     position: sticky;
     top: 0;
     z-index: 40;
+    gap: 8px;
   }
-  
+
   .logo-small {
     background: var(--primary);
     color: white;
@@ -326,13 +333,40 @@ const handleLogout = () => {
     place-items: center;
     font-size: 0.8rem;
     font-weight: bold;
+    flex-shrink: 0;
   }
-  
+
   .mobile-header h1 {
-    font-size: 1rem;
+    font-size: 0.95rem;
     font-weight: 600;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .header-logout {
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+  }
+
+  .header-logout:hover {
+    color: var(--danger);
+    background: #fef2f2;
+  }
+
   .user-avatar-small {
     width: 28px;
     height: 28px;
@@ -344,9 +378,9 @@ const handleLogout = () => {
     font-size: 0.75rem;
     font-weight: bold;
   }
-  
+
   .page-container {
-    padding: var(--spacing-lg);
+    padding: var(--page-pad-y) var(--page-pad-x);
   }
 
   .bottom-nav {
@@ -358,22 +392,50 @@ const handleLogout = () => {
     background: var(--bg-card);
     border-top: 1px solid var(--border);
     display: flex;
-    justify-content: space-around;
-    align-items: center;
+    justify-content: space-between;
+    align-items: stretch;
     z-index: 50;
+    padding: 4px 2px;
+    box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.04);
   }
-  
+
   .bottom-nav-item {
+    flex: 1 1 0;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     color: var(--text-light);
-    gap: 4px;
-    font-size: 0.7rem;
+    gap: 2px;
+    font-size: 0.62rem;
+    padding: 2px 1px;
+    border-radius: 8px;
+    transition: color 0.15s, background 0.15s;
+    overflow: hidden;
   }
-  
+
+  .bottom-nav-item span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+
   .bottom-nav-item.router-link-active {
     color: var(--primary);
+    background: var(--primary-light);
+  }
+}
+
+/* On smallest screens, drop labels for tightest fit */
+@media (max-width: 380px) {
+  .bottom-nav-item span {
+    display: none;
+  }
+  .bottom-nav-item {
+    gap: 0;
   }
 }
 

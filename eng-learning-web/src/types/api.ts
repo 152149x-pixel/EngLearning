@@ -100,6 +100,23 @@ export interface ArticleDetail {
   createdAt: string
 }
 
+export interface GeneratedArticleItem {
+  index: number
+  articleId: number
+  title: string
+  outputMode: OutputMode
+  topic?: string | null
+  genre?: string | null
+  level: string
+  difficultyLevel: number
+  length: ArticleLength
+  article?: GeneratedContent | null
+  dialogue?: GeneratedContent | null
+  words: DrawnWord[]
+  openAiResponseId?: string | null
+  createdAt: string
+}
+
 export interface GenerateArticleResponse {
   articleId: number
   title: string
@@ -114,6 +131,7 @@ export interface GenerateArticleResponse {
   words: DrawnWord[]
   openAiResponseId?: string | null
   createdAt: string
+  items: GeneratedArticleItem[]
 }
 
 export interface SpeechResponse {
@@ -138,6 +156,9 @@ export interface ListeningQuestion {
   questionType: string
   prompt: string
   options: ExamOption[]
+  correctIndex: number
+  correctAnswer: string
+  explanation: string
 }
 
 export interface ListeningQuestionResult {
@@ -231,9 +252,15 @@ export interface WritingPractice {
   prompt: string
   requirements: string
   sampleEssay: string
+  sampleTranslation: string
   sampleAnalysis: string
   status: string
   userEssay?: string | null
+  submittedSampleEssay?: string | null
+  submittedSampleTranslation?: string | null
+  viewedSampleEssay: boolean
+  usedOtherReference: boolean
+  referenceNote?: string | null
   score?: number | null
   overallFeedback?: string | null
   correctedEssay?: string | null
@@ -424,12 +451,18 @@ export type GenerationJobType =
   | 'writing_practice'
   | 'speech_audio'
   | 'word_ai_select'
+  | 'ai_model_test'
+  | 'ai_practice_review'
+  | 'writing_evaluation'
 
 export interface GenerationJobSummary {
   jobId: number
   jobType: GenerationJobType | string
   status: GenerationJobStatus | string
   title?: string | null
+  modelSourceId?: string | null
+  modelSourceName?: string | null
+  modelName?: string | null
   resultResourceType?: string | null
   resultResourceId?: number | null
   errorMessage?: string | null
@@ -488,6 +521,9 @@ export interface ExamQuestion {
   questionType: string
   prompt: string
   options: ExamOption[]
+  correctIndex: number
+  correctAnswer: string
+  explanation: string
 }
 
 export interface ExamQuestionResult {
@@ -522,6 +558,9 @@ export interface AiPracticeQuestion {
   questionType: string
   prompt: string
   options: ExamOption[]
+  correctIndex: number
+  correctAnswer: string
+  explanation: string
 }
 
 export interface AiPracticeQuestionResult {
@@ -580,6 +619,9 @@ export interface CurrentAffairsQuestion {
   questionType: string
   prompt: string
   options: ExamOption[]
+  correctIndex: number
+  correctAnswer: string
+  explanation: string
 }
 
 export interface CurrentAffairsQuestionResult {

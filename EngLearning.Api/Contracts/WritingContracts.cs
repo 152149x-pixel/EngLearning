@@ -8,7 +8,12 @@ public sealed record GenerateWritingPracticeRequest(
     int? WordCount);
 
 public sealed record SubmitWritingPracticeRequest(
-    string Essay);
+    string Essay,
+    string? SampleEssay,
+    string? SampleTranslation,
+    bool? ViewedSampleEssay,
+    bool? UsedOtherReference,
+    string? ReferenceNote);
 
 public sealed record WritingErrorResponse(
     int OrderIndex,
@@ -41,9 +46,15 @@ public sealed record WritingPracticeResponse(
     string Prompt,
     string Requirements,
     string SampleEssay,
+    string SampleTranslation,
     string SampleAnalysis,
     string Status,
     string? UserEssay,
+    string? SubmittedSampleEssay,
+    string? SubmittedSampleTranslation,
+    bool ViewedSampleEssay,
+    bool UsedOtherReference,
+    string? ReferenceNote,
     int? Score,
     string? OverallFeedback,
     string? CorrectedEssay,

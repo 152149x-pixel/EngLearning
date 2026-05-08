@@ -120,6 +120,21 @@
           </button>
         </div>
 
+        <div v-if="!isSubmitted" class="reference-box">
+          <label>
+            <input v-model="referenceForm.viewedSampleEssay" type="checkbox">
+            <span>写作过程中查看了范文</span>
+          </label>
+          <label>
+            <input v-model="referenceForm.usedOtherReference" type="checkbox">
+            <span>写作过程中使用了其他参考</span>
+          </label>
+          <label class="reference-note">
+            <span>参考说明</span>
+            <textarea v-model.trim="referenceForm.referenceNote" rows="3" placeholder="可选：填写参考的网站、书籍、AI 工具或他人帮助。"></textarea>
+          </label>
+        </div>
+
         <div v-if="isSubmitted" class="result-panel">
           <div class="score-row">
             <strong>{{ currentPractice.score }}</strong>
@@ -132,14 +147,33 @@
       </div>
 
       <aside class="side-pane">
-        <div class="sample-card">
-          <h3>AI 范文</h3>
-          <pre>{{ currentPractice.sampleEssay }}</pre>
+        <button class="btn secondary full-btn mb-md" @click="showSample = !showSample">
+          <component :is="showSample ? EyeOff : Eye" :size="18" />
+          <span>{{ showSample ? '隐藏范文与分析' : '查看 AI 范文' }}</span>
+        </button>
+
+        <template v-if="showSample">
+          <div class="sample-card">
+            <h3>AI 范文</h3>
+            <pre>{{ currentPractice.sampleEssay }}</pre>
+          </div>
+          <div class="sample-card">
+            <h3>范文翻译</h3>
+            <p>{{ currentPractice.sampleTranslation }}</p>
+          </div>
+          <div class="sample-card">
+            <h3>范文分析</h3>
+            <p>{{ currentPractice.sampleAnalysis }}</p>
+          </div>
+        </template>
+
+        <div v-if="isSubmitted" class="sample-card">
+          <h3>参考使用声明</h3>
+          <p>查看范文：{{ currentPractice.viewedSampleEssay ? '是' : '否' }}</p>
+          <p>使用其他参考：{{ currentPractice.usedOtherReference ? '是' : '否' }}</p>
+          <p v-if="currentPractice.referenceNote">{{ currentPractice.referenceNote }}</p>
         </div>
-        <div class="sample-card">
-          <h3>范文分析</h3>
-          <p>{{ currentPractice.sampleAnalysis }}</p>
-        </div>
+
         <div v-if="isSubmitted" class="sample-card">
           <h3>错误标注</h3>
           <div v-if="currentPractice.errors.length === 0" class="empty-errors">没有明显错误。</div>
@@ -164,7 +198,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import api from '../api/client';
 import { waitForGenerationJob } from '../composables/useGenerationJob';
 import type { GenerationJobAccepted, WritingPractice, WritingPracticeSummary } from '../types/api';
-import { ArrowLeft, CheckCircle2, LoaderCircle, PenLine, Sparkles } from 'lucide-vue-next';
+import { ArrowLeft, CheckCircle2, LoaderCircle, PenLine, Sparkles, Eye, EyeOff } from 'lucide-vue-next';
 
 const viewMode = ref<'list' | 'empty' | 'generate' | 'workspace'>('list');
 const loading = ref(false);
@@ -173,6 +207,12 @@ const submitting = ref(false);
 const practices = ref<WritingPracticeSummary[]>([]);
 const currentPractice = ref<WritingPractice | null>(null);
 const essay = ref('');
+const showSample = ref(false);
+const referenceForm = reactive({
+  viewedSampleEssay: false,
+  usedOtherReference: false,
+  referenceNote: '',
+});
 
 const form = reactive({
   prompt: '',
@@ -184,6 +224,12 @@ const form = reactive({
 
 const isSubmitted = computed(() => currentPractice.value?.status === 'submitted');
 const essayWordCount = computed(() => essay.value.trim().split(/\s+/).filter(Boolean).length);
+
+const syncReferenceForm = (practice: WritingPractice) => {
+  referenceForm.viewedSampleEssay = Boolean(practice.viewedSampleEssay);
+  referenceForm.usedOtherReference = Boolean(practice.usedOtherReference);
+  referenceForm.referenceNote = practice.referenceNote || '';
+};
 
 const fetchPractices = async () => {
   loading.value = true;
@@ -198,6 +244,10 @@ const fetchPractices = async () => {
 const startNew = () => {
   currentPractice.value = null;
   essay.value = '';
+  referenceForm.viewedSampleEssay = false;
+  referenceForm.usedOtherReference = false;
+  referenceForm.referenceNote = '';
+  showSample.value = false;
   viewMode.value = 'generate';
 };
 
@@ -215,6 +265,8 @@ const generatePractice = async () => {
     const data = await waitForGenerationJob<WritingPractice>(accepted);
     currentPractice.value = data;
     essay.value = data.userEssay || '';
+    syncReferenceForm(data);
+    showSample.value = false;
     practices.value = [toSummary(data), ...practices.value.filter((item) => item.writingId !== data.writingId)];
     viewMode.value = 'workspace';
   } catch (err: any) {
@@ -230,6 +282,8 @@ const openPractice = async (id: number) => {
     const data = await api.get<WritingPractice>(`/api/writing-practices/${id}`);
     currentPractice.value = data;
     essay.value = data.userEssay || '';
+    syncReferenceForm(data);
+    showSample.value = false;
     viewMode.value = 'workspace';
   } catch (err: any) {
     alert(err.message || err);
@@ -244,9 +298,15 @@ const submitEssay = async () => {
   try {
     const data = await api.post<WritingPractice>(`/api/writing-practices/${currentPractice.value.writingId}/submit`, {
       essay: essay.value,
+      sampleEssay: currentPractice.value.sampleEssay,
+      sampleTranslation: currentPractice.value.sampleTranslation,
+      viewedSampleEssay: referenceForm.viewedSampleEssay,
+      usedOtherReference: referenceForm.usedOtherReference,
+      referenceNote: referenceForm.referenceNote || null,
     });
     currentPractice.value = data;
     essay.value = data.userEssay || essay.value;
+    syncReferenceForm(data);
     practices.value = practices.value.map((item) =>
       item.writingId === data.writingId
         ? { ...item, status: data.status, score: data.score, submittedAt: data.submittedAt }
@@ -284,6 +344,14 @@ onMounted(fetchPractices);
 </script>
 
 <style scoped>
+.mb-md {
+  margin-bottom: var(--spacing-md);
+}
+
+.full-btn {
+  width: 100%;
+}
+
 .writing-page {
   display: flex;
   flex-direction: column;
@@ -429,6 +497,42 @@ onMounted(fetchPractices);
   padding: var(--spacing-lg);
 }
 
+.reference-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+}
+
+.reference-box label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-main);
+}
+
+.reference-box input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+}
+
+.reference-box .reference-note {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reference-box textarea {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  line-height: 1.5;
+}
+
 .prompt-box h3,
 .result-panel h3,
 .sample-card h3 {
@@ -542,6 +646,53 @@ pre {
 
   .form-grid {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 767px) {
+  .writing-page { gap: 14px; }
+  .page-header { gap: 8px; flex-direction: column; align-items: stretch; }
+  .page-header h1 { font-size: 1.3rem; margin-bottom: 2px; line-height: 1.25; }
+  .page-header p { font-size: 0.82rem; }
+
+  .panel,
+  .practice-card,
+  .empty-state,
+  .main-pane,
+  .side-pane > div {
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .form-grid { grid-template-columns: 1fr; gap: 12px; }
+  .field { font-size: 0.85rem; gap: 6px; }
+  .field input, .field select, .field textarea, .essay-editor textarea {
+    padding: 10px;
+    font-size: 0.95rem;
+  }
+  .actions { margin-top: 12px; gap: 8px; flex-wrap: wrap; flex-direction: column; align-items: stretch; }
+  .actions .btn { width: 100%; }
+
+  .practice-list { grid-template-columns: 1fr; gap: 10px; }
+  .practice-card h3 { font-size: 0.98rem; line-height: 1.35; margin: 8px 0 4px; }
+  .badge, .error-type { font-size: 0.7rem; padding: 3px 8px; }
+  .empty-state { min-height: 240px; }
+
+  .workspace { grid-template-columns: 1fr; gap: 12px; }
+  .main-pane, .side-pane { gap: 12px; }
+  .icon-btn { width: 34px; height: 34px; }
+  .icon-btn svg { width: 16px; height: 16px; }
+  .reader-header { flex-wrap: wrap; gap: 8px; flex-direction: column; align-items: stretch; }
+  .editor-meta { flex-direction: column; align-items: stretch; gap: 8px; }
+
+  .prompt-box, .result-panel { padding: 12px; border-radius: 10px; }
+  .prompt-box h3, .result-panel h3, .sample-card h3 { font-size: 0.95rem; }
+  pre { font-size: 0.92rem; line-height: 1.65; }
+  .sample-card p { font-size: 0.92rem; line-height: 1.65; }
+  .score-row strong { font-size: 1.7rem; }
+  .error-item { padding: 10px 0; gap: 6px; }
+  .btn {
+    min-height: 36px;
+    padding: 8px 12px;
+    font-size: 0.88rem;
   }
 }
 </style>

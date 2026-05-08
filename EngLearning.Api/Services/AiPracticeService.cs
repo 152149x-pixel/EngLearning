@@ -474,12 +474,19 @@ public sealed class AiPracticeService
 
     private static AiPracticeQuestionResponse ToQuestionResponse(PracticeQuestionRow question)
     {
+        var correctAnswer = question.CorrectIndex >= 0 && question.CorrectIndex < question.Options.Count
+            ? question.Options[question.CorrectIndex]
+            : string.Empty;
+
         return new AiPracticeQuestionResponse(
             question.Id,
             question.OrderIndex,
             question.QuestionType,
             question.Prompt,
-            question.Options.Select((text, index) => new ExamOptionResponse(index, text)).ToArray());
+            question.Options.Select((text, index) => new ExamOptionResponse(index, text)).ToArray(),
+            question.CorrectIndex,
+            correctAnswer,
+            question.Explanation);
     }
 
     private static AiPracticeQuestionResultResponse ToQuestionResultResponse(PracticeQuestionRow question)

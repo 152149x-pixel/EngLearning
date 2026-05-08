@@ -14,6 +14,9 @@ public sealed class GenerationJobService
     public const string WritingPractice = "writing_practice";
     public const string SpeechAudio = "speech_audio";
     public const string WordAiSelect = "word_ai_select";
+    public const string AiModelTest = "ai_model_test";
+    public const string AiPracticeReview = "ai_practice_review";
+    public const string WritingEvaluation = "writing_evaluation";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -25,6 +28,10 @@ public sealed class GenerationJobService
     private readonly WritingPracticeService _writingPracticeService;
     private readonly SpeechService _speechService;
     private readonly WordLibraryService _wordLibraryService;
+    private readonly UserOpenAiSettingsService _userOpenAiSettingsService;
+    private readonly UserSpeechSettingsService _userSpeechSettingsService;
+    private readonly GenerationConcurrencyLimiter _concurrencyLimiter;
+    private readonly AiModelTestService _aiModelTestService;
 
     public GenerationJobService(
         MySqlConnectionFactory connectionFactory,
@@ -34,7 +41,11 @@ public sealed class GenerationJobService
         ListeningPracticeService listeningPracticeService,
         WritingPracticeService writingPracticeService,
         SpeechService speechService,
-        WordLibraryService wordLibraryService)
+        WordLibraryService wordLibraryService,
+        UserOpenAiSettingsService userOpenAiSettingsService,
+        UserSpeechSettingsService userSpeechSettingsService,
+        GenerationConcurrencyLimiter concurrencyLimiter,
+        AiModelTestService aiModelTestService)
     {
         _connectionFactory = connectionFactory;
         _queue = queue;
@@ -44,6 +55,10 @@ public sealed class GenerationJobService
         _writingPracticeService = writingPracticeService;
         _speechService = speechService;
         _wordLibraryService = wordLibraryService;
+        _userOpenAiSettingsService = userOpenAiSettingsService;
+        _userSpeechSettingsService = userSpeechSettingsService;
+        _concurrencyLimiter = concurrencyLimiter;
+        _aiModelTestService = aiModelTestService;
     }
 
     public Task<GenerationJobAcceptedResponse> EnqueueArticlePreviewAsync(long userId, GenerateArticleRequest request, CancellationToken cancellationToken)
@@ -157,6 +172,53 @@ public sealed class GenerationJobService
             cancellationToken);
     }
 
+    public Task<TestAiModelResponse> TestAiModelLoggedAsync(long userId, TestAiModelRequest request, CancellationToken cancellationToken)
+    {
+        return RunImmediateAsync(
+            userId,
+            AiModelTest,
+            BuildAiModelTestTitle(request),
+            request,
+            async token =>
+            {
+                var result = await _aiModelTestService.TestAsync(userId, request, token);
+                return (result, "ai_model_test", (long?)null);
+            },
+            cancellationToken);
+    }
+
+    public Task<SubmitAiPracticeResponse> SubmitAiPracticeLoggedAsync(long userId, long practiceId, SubmitAiPracticeRequest request, CancellationToken cancellationToken)
+    {
+        var payload = new { practiceId, request };
+        return RunImmediateAsync(
+            userId,
+            AiPracticeReview,
+            $"AI practice review: #{practiceId}",
+            payload,
+            async token =>
+            {
+                var result = await _aiPracticeService.SubmitAsync(userId, practiceId, request, token);
+                return (result, "ai_practice", (long?)practiceId);
+            },
+            cancellationToken);
+    }
+
+    public Task<WritingPracticeResponse> SubmitWritingPracticeLoggedAsync(long userId, long writingId, SubmitWritingPracticeRequest request, CancellationToken cancellationToken)
+    {
+        var payload = new { writingId, request };
+        return RunImmediateAsync(
+            userId,
+            WritingEvaluation,
+            $"Writing evaluation: #{writingId}",
+            payload,
+            async token =>
+            {
+                var result = await _writingPracticeService.SubmitAsync(userId, writingId, request, token);
+                return (result, "writing_practice", (long?)writingId);
+            },
+            cancellationToken);
+    }
+
     public async Task<IReadOnlyList<GenerationJobSummaryResponse>> GetListAsync(
         long userId,
         string? jobType,
@@ -185,7 +247,8 @@ public sealed class GenerationJobService
 
         command.CommandText =
             $"""
-            SELECT id, job_type, status, title, result_resource_type, result_resource_id,
+            SELECT id, job_type, status, title, model_source_id, model_source_name, model_name,
+                   result_resource_type, result_resource_id,
                    error_message, created_at, started_at, completed_at
             FROM generation_jobs
             WHERE {string.Join(" AND ", filters)}
@@ -208,7 +271,8 @@ public sealed class GenerationJobService
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = new MySqlCommand(
             """
-            SELECT id, job_type, status, title, request_payload_json, result_payload_json,
+            SELECT id, job_type, status, title, model_source_id, model_source_name, model_name,
+                   request_payload_json, result_payload_json,
                    result_resource_type, result_resource_id, error_message,
                    created_at, started_at, completed_at
             FROM generation_jobs
@@ -275,6 +339,22 @@ public sealed class GenerationJobService
         }
     }
 
+    public async Task<long?> GetJobUserIdAsync(long jobId, CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            SELECT user_id
+            FROM generation_jobs
+            WHERE id = @jobId AND status = 'queued'
+            LIMIT 1
+            """,
+            connection);
+        command.Parameters.AddWithValue("@jobId", jobId);
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        return value is null || value is DBNull ? null : Convert.ToInt64(value);
+    }
+
     private async Task<GenerationJobAcceptedResponse> EnqueueAsync<TRequest>(
         long userId,
         string jobType,
@@ -284,19 +364,21 @@ public sealed class GenerationJobService
     {
         var createdAt = DateTimeOffset.UtcNow;
         var requestJson = JsonSerializer.Serialize(request, JsonOptions);
+        var modelInfo = await ResolveModelInfoAsync(userId, jobType, request, cancellationToken);
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = new MySqlCommand(
             """
             INSERT INTO generation_jobs (
-                user_id, job_type, status, title, request_payload_json, created_at)
+                user_id, job_type, status, title, model_source_id, model_source_name, model_name, request_payload_json, created_at)
             VALUES (
-                @userId, @jobType, 'queued', @title, @requestPayloadJson, @createdAt)
+                @userId, @jobType, 'queued', @title, @modelSourceId, @modelSourceName, @modelName, @requestPayloadJson, @createdAt)
             """,
             connection);
         command.Parameters.AddWithValue("@userId", userId);
         command.Parameters.AddWithValue("@jobType", jobType);
         command.Parameters.AddWithValue("@title", title);
+        AddModelInfoParameters(command, modelInfo);
         command.Parameters.AddWithValue("@requestPayloadJson", requestJson);
         command.Parameters.AddWithValue("@createdAt", createdAt.UtcDateTime);
         await command.ExecuteNonQueryAsync(cancellationToken);
@@ -318,7 +400,10 @@ public sealed class GenerationJobService
 
         try
         {
-            var (result, resourceType, resourceId) = await execute(cancellationToken);
+            var (result, resourceType, resourceId) = await _concurrencyLimiter.RunAsync(
+                userId,
+                () => execute(cancellationToken),
+                cancellationToken);
             await MarkSucceededAsync(jobId, result!, resourceType, resourceId, CancellationToken.None);
             return result;
         }
@@ -338,25 +423,79 @@ public sealed class GenerationJobService
     {
         var createdAt = DateTimeOffset.UtcNow;
         var requestJson = JsonSerializer.Serialize(request, JsonOptions);
+        var modelInfo = await ResolveModelInfoAsync(userId, jobType, request, cancellationToken);
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = new MySqlCommand(
             """
             INSERT INTO generation_jobs (
-                user_id, job_type, status, title, request_payload_json, created_at, started_at)
+                user_id, job_type, status, title, model_source_id, model_source_name, model_name, request_payload_json, created_at, started_at)
             VALUES (
-                @userId, @jobType, 'running', @title, @requestPayloadJson, @createdAt, @startedAt)
+                @userId, @jobType, 'running', @title, @modelSourceId, @modelSourceName, @modelName, @requestPayloadJson, @createdAt, @startedAt)
             """,
             connection);
         command.Parameters.AddWithValue("@userId", userId);
         command.Parameters.AddWithValue("@jobType", jobType);
         command.Parameters.AddWithValue("@title", title);
+        AddModelInfoParameters(command, modelInfo);
         command.Parameters.AddWithValue("@requestPayloadJson", requestJson);
         command.Parameters.AddWithValue("@createdAt", createdAt.UtcDateTime);
         command.Parameters.AddWithValue("@startedAt", createdAt.UtcDateTime);
         await command.ExecuteNonQueryAsync(cancellationToken);
 
         return command.LastInsertedId;
+    }
+
+    private async Task<ModelInfo> ResolveModelInfoAsync<TRequest>(
+        long userId,
+        string jobType,
+        TRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (string.Equals(jobType, SpeechAudio, StringComparison.OrdinalIgnoreCase)
+                && request is GenerateSpeechRequest speechRequest)
+            {
+                var speechSettings = await _userSpeechSettingsService.GetResolvedSettingsAsync(
+                    userId,
+                    speechRequest.ProviderId,
+                    speechRequest.Voice,
+                    speechRequest.Speed,
+                    cancellationToken);
+                return new ModelInfo(
+                    speechSettings.Provider.Id,
+                    speechSettings.Provider.DisplayName,
+                    speechSettings.Provider.Model);
+            }
+
+            if (string.Equals(jobType, AiModelTest, StringComparison.OrdinalIgnoreCase)
+                && request is TestAiModelRequest testRequest)
+            {
+                var (testSourceId, testSourceName, testOptions) = await _userOpenAiSettingsService.GetModelTestOptionsAsync(
+                    userId,
+                    testRequest.Source,
+                    cancellationToken);
+                return new ModelInfo(testSourceId, testSourceName, testOptions.Model);
+            }
+
+            var (sourceId, sourceName, options) = await _userOpenAiSettingsService.GetModelTestOptionsAsync(
+                userId,
+                "effective",
+                cancellationToken);
+            return new ModelInfo(sourceId, sourceName, options.Model);
+        }
+        catch
+        {
+            return new ModelInfo(null, null, null);
+        }
+    }
+
+    private static void AddModelInfoParameters(MySqlCommand command, ModelInfo modelInfo)
+    {
+        command.Parameters.AddWithValue("@modelSourceId", ToDbValue(modelInfo.SourceId));
+        command.Parameters.AddWithValue("@modelSourceName", ToDbValue(TruncateNullable(modelInfo.SourceName, 120)));
+        command.Parameters.AddWithValue("@modelName", ToDbValue(TruncateNullable(modelInfo.ModelName, 120)));
     }
 
     private async Task<GenerationJobRow?> TryStartAsync(long jobId, CancellationToken cancellationToken)
@@ -514,6 +653,9 @@ public sealed class GenerationJobService
             reader.GetString("job_type"),
             reader.GetString("status"),
             GetNullableString(reader, "title"),
+            GetNullableString(reader, "model_source_id"),
+            GetNullableString(reader, "model_source_name"),
+            GetNullableString(reader, "model_name"),
             GetNullableString(reader, "result_resource_type"),
             reader.IsDBNull(reader.GetOrdinal("result_resource_id")) ? null : reader.GetInt64("result_resource_id"),
             GetNullableString(reader, "error_message"),
@@ -533,6 +675,9 @@ public sealed class GenerationJobService
             reader.GetString("job_type"),
             reader.GetString("status"),
             GetNullableString(reader, "title"),
+            GetNullableString(reader, "model_source_id"),
+            GetNullableString(reader, "model_source_name"),
+            GetNullableString(reader, "model_name"),
             GetNullableString(reader, "result_resource_type"),
             reader.IsDBNull(reader.GetOrdinal("result_resource_id")) ? null : reader.GetInt64("result_resource_id"),
             GetNullableString(reader, "error_message"),
@@ -612,6 +757,12 @@ public sealed class GenerationJobService
         return Truncate($"{baseTitle}: {request.Count} words", 180);
     }
 
+    private static string BuildAiModelTestTitle(TestAiModelRequest request)
+    {
+        var source = string.IsNullOrWhiteSpace(request.Source) ? "effective" : request.Source.Trim();
+        return Truncate($"AI model test: {source}", 180);
+    }
+
     private static string BuildTitle(string prefix, string? topic, string? genre)
     {
         var suffix = !string.IsNullOrWhiteSpace(topic)
@@ -637,6 +788,11 @@ public sealed class GenerationJobService
         return value.Length <= maxLength ? value : value[..maxLength];
     }
 
+    private static string? TruncateNullable(string? value, int maxLength)
+    {
+        return string.IsNullOrWhiteSpace(value) ? null : Truncate(value, maxLength);
+    }
+
     private static DateTimeOffset ToUtcOffset(DateTime value)
     {
         return new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Utc));
@@ -657,4 +813,9 @@ public sealed class GenerationJobService
         long UserId,
         string JobType,
         string RequestPayloadJson);
+
+    private sealed record ModelInfo(
+        string? SourceId,
+        string? SourceName,
+        string? ModelName);
 }

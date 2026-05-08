@@ -154,7 +154,10 @@
             <span>{{ String.fromCharCode(65 + option.index) }}</span>
             <strong>{{ option.text }}</strong>
           </button>
-          <p v-if="resultFor(question.id)" class="explanation">{{ resultFor(question.id)?.explanation }}</p>
+          <div v-if="resultFor(question.id) || question.explanation" class="explanation">
+            <p><strong>Correct answer:</strong> {{ resultFor(question.id)?.correctAnswer || question.correctAnswer }}</p>
+            <p>{{ resultFor(question.id)?.explanation || question.explanation }}</p>
+          </div>
         </div>
 
         <button
@@ -668,5 +671,66 @@ pre,
   .form-grid {
     grid-template-columns: 1fr;
   }
+}
+@media (max-width: 767px) {
+  .listening-page { gap: 14px; }
+  .page-header { gap: 8px; flex-wrap: wrap; align-items: flex-start; flex-direction: column; align-items: stretch; }
+  .page-header h1 { font-size: 1.3rem; margin-bottom: 2px; line-height: 1.25; }
+  .page-header p { font-size: 0.82rem; }
+
+  .generate-panel,
+  .listening-main,
+  .questions-panel,
+  .practice-card,
+  .empty-state {
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .form-grid { grid-template-columns: 1fr; gap: 12px; }
+  .field { font-size: 0.85rem; gap: 6px; }
+  .field input, .field select {
+    min-height: 38px;
+    padding: 8px 10px;
+  }
+  .checkbox-row { margin: 10px 0; font-size: 0.85rem; }
+  .practice-list { grid-template-columns: 1fr; gap: 10px; }
+  .practice-card h3 { font-size: 0.98rem; line-height: 1.35; }
+  .badge { font-size: 0.7rem; padding: 3px 8px; }
+  .empty-state { min-height: 240px; }
+
+  .player-layout { grid-template-columns: 1fr; gap: 12px; }
+  .listening-main, .questions-panel { gap: 12px; }
+  .icon-btn { width: 34px; height: 34px; }
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  .audio-panel {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 12px;
+  }
+  pre, .translation {
+    padding: 12px;
+    font-size: 0.92rem;
+    line-height: 1.65;
+  }
+  .question-block { gap: 8px; padding-bottom: 12px; }
+  .question-title { font-size: 0.92rem; }
+  .option-btn { padding: 9px 10px; gap: 8px; }
+  .option-btn span { width: 22px; height: 22px; font-size: 0.78rem; }
+  .option-btn strong { font-size: 0.88rem; }
+  .explanation { font-size: 0.82rem; }
+
+  .score-box {
+    padding: 12px;
+    gap: 10px;
+    border-radius: 12px;
+  }
+  .score-box strong { font-size: 1.5rem; }
+  .btn {
+    min-height: 36px;
+    padding: 8px 12px;
+    font-size: 0.88rem;
+  }
+  .actions { gap: 8px; flex-wrap: wrap; }
 }
 </style>

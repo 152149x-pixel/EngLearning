@@ -92,6 +92,7 @@ builder.Services.AddScoped<ListeningPracticeService>();
 builder.Services.AddScoped<WritingPracticeService>();
 builder.Services.AddScoped<CurrentAffairsReadingService>();
 builder.Services.AddSingleton<GenerationJobQueue>();
+builder.Services.AddSingleton<GenerationConcurrencyLimiter>();
 builder.Services.AddSingleton<WordSpeechGenerationQueue>();
 builder.Services.AddScoped<GenerationJobService>();
 builder.Services.AddHttpClient<CurrentAffairsSearchSkill>(client =>

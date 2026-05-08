@@ -35,6 +35,46 @@ public sealed class WordLibraryService
         _importOptions = importOptions.Value;
     }
 
+    public async Task<DrawnWordsResponse> SearchWordsAsync(string query, int limit, CancellationToken cancellationToken)
+    {
+        query = query.Trim();
+        limit = Math.Clamp(limit, 1, 100);
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return new DrawnWordsResponse([]);
+        }
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            SELECT id, library_id, english, chinese, order_index
+            FROM words
+            WHERE english LIKE @query OR chinese LIKE @query
+            LIMIT @limit
+            """,
+            connection);
+        command.Parameters.AddWithValue("@query", $"%{query}%");
+        command.Parameters.AddWithValue("@limit", limit);
+
+        var words = new List<DrawnWordResponse>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            words.Add(new DrawnWordResponse(
+                reader.GetInt64("id"),
+                reader.GetInt64("library_id"),
+                reader.GetString("english"),
+                reader.GetString("chinese"),
+                reader.GetInt32("order_index"),
+                null,
+                null,
+                null));
+        }
+
+        return new DrawnWordsResponse(words);
+    }
+
     public async Task<IReadOnlyList<WordLibraryResponse>> GetLibrariesAsync(long userId, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
@@ -271,6 +311,43 @@ public sealed class WordLibraryService
             remainingWords,
             NormalizeNullable(request.SelectionReason),
             NormalizeNullable(request.OpenAiResponseId));
+    }
+
+    public async Task<IReadOnlyList<DrawnWord>> GetWordsByIdsAsync(IReadOnlyList<long> wordIds, CancellationToken cancellationToken)
+    {
+        if (wordIds.Count == 0) return [];
+        
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        var parameterNames = wordIds.Distinct().Select((_, index) => $"@wordId{index}").ToArray();
+        var distinctWordIds = wordIds.Distinct().ToArray();
+
+        await using var command = new MySqlCommand(
+            $$"""
+            SELECT id, library_id, english, chinese, order_index
+            FROM words
+            WHERE id IN ({{string.Join(", ", parameterNames)}})
+            ORDER BY FIELD(id, {{string.Join(", ", parameterNames)}})
+            """,
+            connection);
+        
+        for (var index = 0; index < distinctWordIds.Length; index++)
+        {
+            command.Parameters.AddWithValue(parameterNames[index], distinctWordIds[index]);
+        }
+
+        var words = new List<DrawnWord>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            words.Add(new DrawnWord(
+                reader.GetInt64("id"),
+                reader.GetInt64("library_id"),
+                reader.GetString("english"),
+                reader.GetString("chinese"),
+                reader.GetInt32("order_index")));
+        }
+
+        return words;
     }
 
     public async Task<IReadOnlyList<DrawnWord>> GetUserWordsByIdsAsync(long userId, IReadOnlyList<long> wordIds, CancellationToken cancellationToken)

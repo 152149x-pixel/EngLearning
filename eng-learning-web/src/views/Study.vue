@@ -7,11 +7,27 @@
           <h1>{{ $t('study.title') }}</h1>
           <p>{{ $t('study.subtitle') }}</p>
         </div>
-        <button @click="viewMode = 'generate'" class="btn primary">
-          <Plus :size="18" />
-          <span>{{ $t('study.generateBtn') }}</span>
-        </button>
+        <div class="header-actions">
+          <button @click="showCalendar = !showCalendar" class="btn secondary">
+            <CalendarIcon :size="18" />
+            <span>{{ selectedDate }}</span>
+          </button>
+          <button @click="viewMode = 'generate'" class="btn primary">
+            <Plus :size="18" />
+            <span>{{ $t('study.generateBtn') }}</span>
+          </button>
+        </div>
       </header>
+
+      <div v-if="showCalendar" class="calendar-overlay fade-in" @click.self="showCalendar = false">
+        <div class="calendar-modal">
+          <StudyCalendar 
+            :word-counts="wordCounts" 
+            :selected-date="selectedDate" 
+            @select-date="handleSelectDate" 
+          />
+        </div>
+      </div>
 
       <div v-if="loading" class="loading-state">
         <div class="loader-large"></div>
@@ -26,11 +42,20 @@
       </div>
 
       <div v-else class="timeline-container">
-        <div v-for="day in timelineDates" :key="day.date" class="timeline-day fade-in">
+        <!-- No Content Hint -->
+        <div v-if="showNoContentHint" class="info-banner fade-in">
+          <Info :size="20" />
+          <div class="banner-content">
+            <p><strong>今天还未生成内容。</strong> 正在为您展示最近一天的学习记录。</p>
+            <button @click="viewMode = 'generate'" class="btn-link">立即生成今日内容</button>
+          </div>
+        </div>
+
+        <div v-for="day in filteredTimeline" :key="day.dateStr" class="timeline-day fade-in">
           <div class="timeline-header">
             <div class="timeline-dot"></div>
             <h2 class="timeline-date">
-              <span class="day-text">{{ day.isToday ? '今天' : day.date }}</span>
+              <span class="day-text">{{ day.isToday ? '今天' : day.dateDisplay }}</span>
             </h2>
           </div>
           
@@ -94,10 +119,33 @@
             <h3>1. {{ $t('study.selection') }}</h3>
             <div class="form-group">
               <label>{{ $t('study.selectWords') }}</label>
-              <div v-if="loadingWords" class="loader-small"></div>
+              
+              <div class="selection-controls">
+                <div class="search-box">
+                  <input 
+                    type="text" 
+                    v-model="wordSearchQuery" 
+                    placeholder="搜索系统单词 (中文或英文)" 
+                    @keyup.enter="handleWordSearch"
+                    class="modal-input"
+                  >
+                  <button type="button" @click="handleWordSearch" class="btn secondary sm">搜索</button>
+                  <button v-if="wordSearchQuery" type="button" @click="wordSearchQuery = ''" class="btn-link">清除搜索</button>
+                </div>
+                
+                <div class="date-picker-box" v-if="!wordSearchQuery">
+                  <span>按日期选择: </span>
+                  <input type="date" v-model="genSelectedDate" class="modal-input sm">
+                </div>
+              </div>
+
+              <div v-if="loadingWords || searching" class="loader-small"></div>
               <div v-else class="drawn-words-selector">
+                <div v-if="displayedDrawnWords.length === 0" class="empty-hint">
+                  {{ wordSearchQuery ? '未找到相关单词' : '该日期没有已抽取的单词' }}
+                </div>
                 <div 
-                  v-for="word in drawnWords" 
+                  v-for="word in displayedDrawnWords" 
                   :key="word.id" 
                   class="selectable-word"
                   :class="{ selected: selectedWordIds.includes(word.id) }"
@@ -204,6 +252,18 @@
         </div>
       </header>
 
+      <div v-if="articleChoices.length > 1" class="article-choice-tabs">
+        <button
+          v-for="(article, index) in articleChoices"
+          :key="`${article.id}-${index}`"
+          :class="{ active: currentArticle === article }"
+          @click="selectArticleChoice(article)"
+        >
+          第 {{ index + 1 }} 篇
+          <span>{{ article.words.length }} 词</span>
+        </button>
+      </div>
+
       <div class="reader-content">
         <!-- Main Content Area -->
         <div class="main-pane">
@@ -222,7 +282,11 @@
                    class="sentence" 
                    :class="{ active: selectedSentence?.sentence === sentence.sentence }"
                    @click="selectSentence(sentence)">
-                {{ sentence.sentence }}
+                <span
+                  v-for="(part, partIdx) in highlightTextParts(sentence.sentence)"
+                  :key="partIdx"
+                  :class="{ 'term-highlight': part.highlight }"
+                >{{ part.text }}</span>
               </div>
             </div>
             
@@ -231,7 +295,11 @@
                 <div class="sentence" 
                      :class="{ active: selectedSentence?.sentence === line.sentence }"
                      @click="selectSentence(line)">
-                  {{ line.sentence }}
+                  <span
+                    v-for="(part, partIdx) in highlightTextParts(line.sentence)"
+                    :key="partIdx"
+                    :class="{ 'term-highlight': part.highlight }"
+                  >{{ part.text }}</span>
                 </div>
               </div>
             </div>
@@ -297,15 +365,16 @@
     </div>
 
     <!-- Audio Player (Hidden) -->
-    <audio ref="audioPlayer" @ended="playing = false"></audio>
+    <audio ref="audioPlayer" @ended="playing = false" @pause="playing = false" @error="playing = false"></audio>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, reactive, computed } from 'vue';
+import { ref, onMounted, reactive, computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from '../api/client';
 import { waitForGenerationJob } from '../composables/useGenerationJob';
+import StudyCalendar from '../components/StudyCalendar.vue';
 import type {
   ArticleDetail,
   ArticleSummary,
@@ -313,8 +382,10 @@ import type {
   DrawnWordsResponse,
   GenerationJobAccepted,
   GenerateArticleResponse,
+  GeneratedArticleItem,
   SentenceAnalysis,
   SpeechResponse,
+  DailyStudyStats,
 } from '../types/api';
 import { 
   Plus, 
@@ -326,7 +397,9 @@ import {
   Sparkles,
   Volume2,
   X,
-  MousePointer2
+  MousePointer2,
+  Info,
+  CalendarIcon
 } from 'lucide-vue-next';
 
 const viewMode = ref<'list' | 'generate' | 'reader'>('list');
@@ -341,9 +414,19 @@ const articles = ref<ArticleSummary[]>([]);
 const drawnWords = ref<DrawnWord[]>([]);
 const selectedWordIds = ref<number[]>([]);
 const currentArticle = ref<ArticleDetail | null>(null);
+const articleChoices = ref<ArticleDetail[]>([]);
 const selectedSentence = ref<SentenceAnalysis | null>(null);
 const audioPlayer = ref<HTMLAudioElement | null>(null);
 const pendingArticlePreview = computed(() => currentArticle.value?.id === 0);
+
+const dailyStats = ref<DailyStudyStats | null>(null);
+const selectedDate = ref<string>(new Date().toISOString().split('T')[0]);
+const showCalendar = ref(false);
+
+const genSelectedDate = ref<string>(new Date().toISOString().split('T')[0]);
+const wordSearchQuery = ref('');
+const searchResults = ref<DrawnWord[]>([]);
+const searching = ref(false);
 
 const genForm = reactive({
   difficultyLevel: 2,
@@ -351,6 +434,97 @@ const genForm = reactive({
   topic: '',
   length: 'short',
   outputMode: 'article'
+});
+
+const wordCounts = computed(() => {
+  const counts: Record<string, number> = {};
+  if (dailyStats.value) {
+    dailyStats.value.days.forEach(day => {
+      counts[day.day] = day.drawnWords;
+    });
+  }
+  return counts;
+});
+
+const displayedDrawnWords = computed(() => {
+  if (wordSearchQuery.value.trim()) {
+    return searchResults.value;
+  }
+  
+  // Group drawn words by date and filter by genSelectedDate
+  return drawnWords.value.filter(w => {
+    if (!w.drawnAt) return false;
+    const d = new Date(w.drawnAt);
+    const dStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return dStr === genSelectedDate.value;
+  });
+});
+
+const handleWordSearch = async () => {
+  if (!wordSearchQuery.value.trim()) {
+    searchResults.value = [];
+    return;
+  }
+  
+  searching.value = true;
+  try {
+    const data = await api.get<DrawnWordsResponse>(`/api/words/search?q=${encodeURIComponent(wordSearchQuery.value)}&limit=50`);
+    searchResults.value = data.words;
+  } catch (err) {
+    console.error('Search failed', err);
+  } finally {
+    searching.value = false;
+  }
+};
+
+watch(wordSearchQuery, () => {
+  if (!wordSearchQuery.value) {
+    searchResults.value = [];
+  }
+});
+
+const fetchDailyStats = async () => {
+  try {
+    const data = await api.get<DailyStudyStats>('/api/stats/daily?days=90');
+    dailyStats.value = data;
+    
+    // Default to today. If today has no content, we'll handle it in the display logic.
+  } catch (err) {
+    console.error('Failed to fetch daily stats', err);
+  }
+};
+
+const handleSelectDate = (date: string) => {
+  selectedDate.value = date;
+};
+
+const filteredTimeline = computed(() => {
+  const today = new Date().toISOString().split('T')[0];
+  const targetDate = selectedDate.value;
+  
+  const dayContent = timelineDates.value.find(d => d.dateStr === targetDate);
+  
+  if (dayContent) {
+    return [dayContent];
+  }
+  
+  // If no content for selected date and it's today, find latest previous content
+  if (targetDate === today) {
+    const latest = timelineDates.value[0];
+    if (latest) return [latest];
+  }
+  
+  return [];
+});
+
+const hasContentForToday = computed(() => {
+  const today = new Date().toISOString().split('T')[0];
+  return timelineDates.value.some(d => d.dateStr === today);
+});
+
+const showNoContentHint = computed(() => {
+  const today = new Date().toISOString().split('T')[0];
+  return selectedDate.value === today && !hasContentForToday.value && timelineDates.value.length > 0;
 });
 
 const normalizeArticle = (data: ArticleDetail | GenerateArticleResponse): ArticleDetail => {
@@ -363,6 +537,33 @@ const normalizeArticle = (data: ArticleDetail | GenerateArticleResponse): Articl
     id: articleId,
     ...rest,
   };
+};
+
+const normalizeArticleItem = (item: GeneratedArticleItem): ArticleDetail => ({
+  id: item.articleId,
+  title: item.title,
+  outputMode: item.outputMode,
+  topic: item.topic,
+  genre: item.genre,
+  level: item.level,
+  difficultyLevel: item.difficultyLevel,
+  length: item.length,
+  article: item.article,
+  dialogue: item.dialogue,
+  openAiResponseId: item.openAiResponseId,
+  words: item.words,
+  createdAt: item.createdAt,
+});
+
+const applyGeneratedArticleResponse = (data: GenerateArticleResponse) => {
+  const choices = data.items?.length
+    ? data.items.map(normalizeArticleItem)
+    : [normalizeArticle(data)];
+  articleChoices.value = choices;
+  currentArticle.value = choices[0] || normalizeArticle(data);
+  activeTab.value = currentArticle.value.outputMode === 'dialogue' ? 'dialogue' : 'article';
+  selectedSentence.value = null;
+  showFullTranslation.value = false;
 };
 
 const fetchArticles = async () => {
@@ -380,7 +581,7 @@ const fetchArticles = async () => {
 const fetchDrawnWords = async () => {
   loadingWords.value = true;
   try {
-    const data = await api.get<DrawnWordsResponse>('/api/words/drawn?limit=100');
+    const data = await api.get<DrawnWordsResponse>('/api/words/drawn?limit=500');
     drawnWords.value = data.words;
   } catch (err) {
     console.error(err);
@@ -413,9 +614,8 @@ const handleGenerate = async () => {
     };
     const accepted = await api.post<GenerationJobAccepted>('/api/generation-jobs/article-preview', payload);
     const data = await waitForGenerationJob<GenerateArticleResponse>(accepted);
-    currentArticle.value = normalizeArticle(data);
+    applyGeneratedArticleResponse(data);
     viewMode.value = 'reader';
-    activeTab.value = data.outputMode === 'dialogue' ? 'dialogue' : 'article';
   } catch (err) {
     alert(err);
   } finally {
@@ -428,6 +628,7 @@ const openArticle = async (id: number) => {
   try {
     const data = await api.get<ArticleDetail>(`/api/articles/${id}`);
     currentArticle.value = normalizeArticle(data);
+    articleChoices.value = [currentArticle.value];
     viewMode.value = 'reader';
     activeTab.value = data.outputMode === 'dialogue' ? 'dialogue' : 'article';
     selectedSentence.value = null;
@@ -443,22 +644,109 @@ const selectSentence = (sentence: SentenceAnalysis) => {
   selectedSentence.value = sentence;
 };
 
+const selectArticleChoice = (article: ArticleDetail) => {
+  currentArticle.value = article;
+  activeTab.value = article.outputMode === 'dialogue' ? 'dialogue' : 'article';
+  selectedSentence.value = null;
+  showFullTranslation.value = false;
+};
+
+const getAudioUrl = (url: string) => {
+  if (url.startsWith('http')) {
+    return url;
+  }
+
+  return `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5071'}${url}`;
+};
+
+const getActiveReadingText = () => {
+  if (!currentArticle.value) {
+    return '';
+  }
+
+  const block = activeTab.value === 'article'
+    ? currentArticle.value.article
+    : currentArticle.value.dialogue;
+
+  return block?.content?.trim() || '';
+};
+
+const isAsciiLetterOrDigit = (value: string) => /[A-Za-z0-9]/.test(value);
+
+const canUseMatch = (text: string, start: number, length: number) => {
+  const before = start > 0 ? text[start - 1] : '';
+  const after = start + length < text.length ? text[start + length] : '';
+  return (!before || !isAsciiLetterOrDigit(before)) && (!after || !isAsciiLetterOrDigit(after));
+};
+
+const highlightTextParts = (text: string) => {
+  const terms = (currentArticle.value?.words || [])
+    .map((word) => word.english.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+
+  if (!terms.length || !text) {
+    return [{ text, highlight: false }];
+  }
+
+  const parts: Array<{ text: string; highlight: boolean }> = [];
+  const lowerText = text.toLowerCase();
+  const lowerTerms = terms.map((term) => ({ raw: term, lower: term.toLowerCase() }));
+  let cursor = 0;
+
+  while (cursor < text.length) {
+    let matched = '';
+    for (const term of lowerTerms) {
+      if (
+        lowerText.startsWith(term.lower, cursor) &&
+        canUseMatch(text, cursor, term.raw.length)
+      ) {
+        matched = text.slice(cursor, cursor + term.raw.length);
+        break;
+      }
+    }
+
+    if (matched) {
+      parts.push({ text: matched, highlight: true });
+      cursor += matched.length;
+      continue;
+    }
+
+    const last = parts[parts.length - 1];
+    const nextChar = text[cursor];
+    if (last && !last.highlight) {
+      last.text += nextChar;
+    } else {
+      parts.push({ text: nextChar, highlight: false });
+    }
+    cursor += 1;
+  }
+
+  return parts;
+};
+
 const playAudio = async () => {
   if (playing.value || !currentArticle.value) return;
 
   playing.value = true;
   try {
-    const payload = {
-      articleId: currentArticle.value.id,
-      sourceKind: activeTab.value === 'article' ? 'content' : 'dialogue'
-    };
+    const sourceKind = activeTab.value === 'article' ? 'content' : 'dialogue';
+    const payload = pendingArticlePreview.value
+      ? {
+          text: getActiveReadingText(),
+          sourceKind,
+        }
+      : {
+          articleId: currentArticle.value.id,
+          sourceKind,
+        };
     const data = await api.post<SpeechResponse>('/api/audio/speech', payload);
     if (audioPlayer.value) {
-      audioPlayer.value.src = `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5071'}${data.url}`;
+      audioPlayer.value.src = getAudioUrl(data.url);
       await audioPlayer.value.play();
     }
   } catch (err) {
-    alert('Audio generation failed');
+    alert('语音生成或播放失败');
     playing.value = false;
   }
 };
@@ -467,19 +755,51 @@ const playSentenceAudio = async (text: string) => {
   try {
     const payload = { text };
     const data = await api.post<SpeechResponse>('/api/audio/speech', payload);
-    const audio = new Audio(`${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5071'}${data.url}`);
+    const audio = new Audio(getAudioUrl(data.url));
     await audio.play();
   } catch (err) {
     console.error(err);
   }
 };
 
+const normalizeSentenceKey = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+
+const splitArticleText = (text: string) => {
+  return (text.match(/[^.!?\n]+[.!?]+["']?|[^.!?\n]+/g) || [text])
+    .map((item) => item.trim())
+    .filter(Boolean);
+};
+
+const buildReadableSentences = (content: string, analyses: SentenceAnalysis[], dialogue: boolean) => {
+  const analysisBySentence = new Map(
+    analyses.map((item) => [normalizeSentenceKey(item.sentence), item]),
+  );
+  const chunks = dialogue
+    ? content.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+    : splitArticleText(content);
+
+  return chunks.map((sentence) => {
+    const key = normalizeSentenceKey(sentence);
+    const exact = analysisBySentence.get(key);
+    const fuzzy = exact || analyses.find((item) => {
+      const itemKey = normalizeSentenceKey(item.sentence);
+      return key.includes(itemKey) || itemKey.includes(key);
+    });
+
+    return fuzzy
+      ? { ...fuzzy, sentence }
+      : { sentence, translation: '', pattern: '', analysis: '' };
+  });
+};
+
 const articleSentences = computed(() => {
-  return currentArticle.value?.article?.sentenceAnalyses || [];
+  const block = currentArticle.value?.article;
+  return block ? buildReadableSentences(block.content, block.sentenceAnalyses || [], false) : [];
 });
 
 const dialogueLines = computed(() => {
-  return currentArticle.value?.dialogue?.sentenceAnalyses || [];
+  const block = currentArticle.value?.dialogue;
+  return block ? buildReadableSentences(block.content, block.sentenceAnalyses || [], true) : [];
 });
 
 const { t } = useI18n();
@@ -525,8 +845,9 @@ const saveArticlePreview = async () => {
       openAiResponseId: currentArticle.value.openAiResponseId
     };
     const data = await api.post<GenerateArticleResponse>('/api/articles/save', payload);
-    currentArticle.value = normalizeArticle(data);
+    applyGeneratedArticleResponse(data);
     fetchArticles();
+    fetchDailyStats();
   } catch (err) {
     alert(err);
   } finally {
@@ -538,9 +859,10 @@ const timelineDates = computed(() => {
   const map = new Map<string, { words: DrawnWord[], articles: ArticleSummary[] }>();
   
   const addDate = (dateStr: string) => {
-    const d = new Date(dateStr).toLocaleDateString();
-    if (!map.has(d)) map.set(d, { words: [], articles: [] });
-    return d;
+    const date = new Date(dateStr);
+    const dStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    if (!map.has(dStr)) map.set(dStr, { words: [], articles: [] });
+    return dStr;
   };
 
   drawnWords.value.forEach(w => {
@@ -556,19 +878,24 @@ const timelineDates = computed(() => {
   });
 
   const sortedDates = Array.from(map.keys()).sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
-  const todayStr = new Date().toLocaleDateString();
+  const todayStr = new Date().toISOString().split('T')[0];
   
-  return sortedDates.map(date => ({
-    date,
-    isToday: date === todayStr,
-    words: map.get(date)!.words,
-    articles: map.get(date)!.articles
-  }));
+  return sortedDates.map(dateStr => {
+    const date = new Date(dateStr);
+    return {
+      dateStr,
+      dateDisplay: date.toLocaleDateString(),
+      isToday: dateStr === todayStr,
+      words: map.get(dateStr)!.words,
+      articles: map.get(dateStr)!.articles
+    };
+  });
 });
 
 onMounted(() => {
   fetchArticles();
   fetchDrawnWords();
+  fetchDailyStats();
 });
 </script>
 
@@ -584,6 +911,73 @@ onMounted(() => {
   justify-content: space-between;
   align-items: center;
   margin-bottom: var(--spacing-xl);
+}
+
+.header-actions {
+  display: flex;
+  gap: var(--spacing-md);
+  align-items: center;
+}
+
+.calendar-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(2px);
+  z-index: 1000;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 80px; /* Space from top */
+}
+
+.calendar-modal {
+  width: fit-content;
+  z-index: 1001;
+}
+
+:deep(.calendar-widget) {
+  box-shadow: var(--shadow-xl);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+@media (max-width: 767px) {
+  .calendar-overlay {
+    padding-top: 60px;
+  }
+}
+
+.info-banner {
+  background: var(--primary-light);
+  color: var(--primary);
+  padding: var(--spacing-md) var(--spacing-lg);
+  border-radius: var(--radius-lg);
+  display: flex;
+  gap: var(--spacing-md);
+  align-items: flex-start;
+  margin-bottom: var(--spacing-xl);
+  border: 1px solid var(--primary);
+}
+
+.banner-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.banner-content p {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.banner-content .btn-link {
+  text-align: left;
+  font-weight: 700;
+  font-size: 0.9rem;
 }
 
 .back-btn {
@@ -709,6 +1103,44 @@ onMounted(() => {
   color: var(--text-main);
   border-bottom: 1px solid var(--border);
   padding-bottom: 8px;
+}
+
+.selection-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+}
+
+.search-box {
+  display: flex;
+  gap: var(--spacing-sm);
+  align-items: center;
+}
+
+.search-box .modal-input {
+  flex: 1;
+}
+
+.date-picker-box {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.modal-input.sm {
+  padding: 8px;
+  font-size: 0.85rem;
+}
+
+.empty-hint {
+  width: 100%;
+  padding: var(--spacing-xl);
+  text-align: center;
+  color: var(--text-light);
+  font-style: italic;
 }
 
 .drawn-words-selector {
@@ -869,6 +1301,36 @@ onMounted(() => {
   box-shadow: var(--shadow-sm);
 }
 
+.article-choice-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.article-choice-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-weight: 700;
+}
+
+.article-choice-tabs button span {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.article-choice-tabs button.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
 .reader-content {
   display: grid;
   grid-template-columns: 1fr 340px;
@@ -946,6 +1408,15 @@ onMounted(() => {
   background: var(--primary-light);
   color: var(--primary);
   font-weight: 500;
+}
+
+.term-highlight {
+  display: inline;
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: #fef08a;
+  color: #713f12;
+  font-weight: 800;
 }
 
 .dialogue-text {
@@ -1212,5 +1683,108 @@ onMounted(() => {
 
 .play-btn-sm:hover {
   background: var(--primary-light);
+}
+@media (max-width: 767px) {
+  .study-page { min-height: auto; }
+  .page-header {
+    margin-bottom: 14px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .page-header h1 { font-size: 1.25rem; line-height: 1.25; }
+  .page-header p { font-size: 0.82rem; }
+  .back-btn { font-size: 0.85rem; }
+
+  .articles-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .article-card {
+    padding: 12px;
+    gap: 6px;
+    border-radius: 12px;
+  }
+  .article-card h3 { font-size: 0.98rem; line-height: 1.35; }
+  .topic { font-size: 0.78rem; }
+  .badge { font-size: 0.65rem; padding: 3px 6px; }
+  .date { font-size: 0.7rem; }
+  .length-label { font-size: 0.68rem; padding: 2px 6px; }
+
+  .empty-state { padding: 48px 0; }
+  .empty-state svg { width: 36px; height: 36px; }
+
+  .generate-card {
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .form-section { margin-bottom: 16px; }
+  .form-section h3 { font-size: 0.92rem; }
+  .form-grid { grid-template-columns: 1fr; gap: 12px; }
+  .form-group label { font-size: 0.82rem; }
+  .modal-input { padding: 10px; }
+  .full-btn { padding: 12px; font-size: 1rem; margin-top: 12px; }
+  .selectable-word { padding: 5px 10px; font-size: 0.8rem; }
+  .drawn-words-selector { max-height: 200px; padding: 6px; gap: 6px; }
+  .selector-actions { font-size: 0.78rem; gap: 10px; }
+
+  /* Reader / Article view */
+  .reader-header { flex-wrap: wrap; gap: 8px; }
+  .header-left { gap: 8px; }
+  .reader-content { gap: 12px; }
+  .pane-header { padding: 10px 12px; }
+  .pane-title { font-size: 0.7rem; }
+  .play-btn { padding: 5px 10px; font-size: 0.78rem; }
+  .content-body {
+    padding: 14px;
+    font-size: 1rem;
+    line-height: 1.7;
+    max-height: none;
+  }
+  .translation-area { padding: 12px; }
+  .full-translation { font-size: 0.92rem; margin-top: 8px; }
+
+  .analysis-pane { gap: 12px; }
+  .analysis-card { border-radius: 12px; }
+  .analysis-header { padding: 10px 12px; }
+  .analysis-header h3 { font-size: 0.85rem; }
+  .analysis-body { padding: 12px; gap: 10px; }
+  .analysis-item label { font-size: 0.65rem; }
+  .analysis-item p { font-size: 0.88rem; }
+  .vocab-card { padding: 12px; border-radius: 12px; }
+  .vocab-card h3 { font-size: 0.82rem; margin-bottom: 8px; }
+  .vocab-item { font-size: 0.85rem; }
+
+  /* Timeline */
+  .timeline-container {
+    gap: 18px;
+    padding-left: 6px;
+    margin-left: 8px;
+  }
+  .timeline-header { margin-bottom: 10px; }
+  .timeline-date { font-size: 1.05rem; }
+  .timeline-dot { width: 12px; height: 12px; border-width: 3px; left: -13px; }
+  .timeline-content {
+    padding-left: 10px;
+    gap: 14px;
+  }
+  .section-title-sm { font-size: 0.85rem; margin-bottom: 8px; }
+  .words-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 8px;
+  }
+  .word-card-small { padding: 8px 10px; }
+  .word-text .en { font-size: 0.9rem; }
+  .word-text .zh { font-size: 0.72rem; }
+  .play-btn-sm { width: 28px; height: 28px; }
+  .play-btn-sm svg { width: 14px; height: 14px; }
+
+  .tab-switcher { padding: 3px; }
+  .tab-switcher button { padding: 5px 12px; font-size: 0.78rem; }
+  .icon-btn { width: 32px; height: 32px; }
+  .icon-btn svg { width: 14px; height: 14px; }
+}
+
+@media (max-width: 380px) {
+  .words-grid { grid-template-columns: 1fr; }
 }
 </style>

@@ -276,4 +276,31 @@ const handleRegister = async () => {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
 }
+@media (max-width: 767px) {
+  .auth-page { padding: 14px; }
+  .auth-card {
+    padding: 20px 16px;
+    border-radius: 16px;
+    max-width: 380px;
+  }
+  .auth-header { margin-bottom: 18px; }
+  .logo-icon-large {
+    width: 48px;
+    height: 48px;
+    font-size: 1.4rem;
+    margin-bottom: 10px;
+  }
+  .auth-header h1 { font-size: 1.25rem; }
+  .auth-header p { font-size: 0.85rem; }
+  .auth-form { gap: 14px; }
+  .form-group { gap: 6px; }
+  .form-group label { font-size: 0.82rem; }
+  .input-wrapper input {
+    padding: 11px 11px 11px 40px;
+    font-size: 0.95rem;
+  }
+  .input-icon { left: 12px; }
+  .submit-btn { padding: 12px; font-size: 0.95rem; }
+  .auth-footer { margin-top: 18px; font-size: 0.85rem; }
+}
 </style>

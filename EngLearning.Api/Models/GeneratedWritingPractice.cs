@@ -5,6 +5,7 @@ public sealed record GeneratedWritingPractice(
     string Prompt,
     string Requirements,
     string SampleEssay,
+    string SampleTranslation,
     string SampleAnalysis,
     string? OpenAiResponseId,
     string RawText);

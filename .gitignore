@@ -1,6 +1,8 @@
 # Ignore everything by default at the repository root.
 /*
 !/.gitignore
+!/Dockerfile
+!/.dockerignore
 !/eng-learning-web/
 !/eng-learning-web/**
 !/EngLearning.Api/
