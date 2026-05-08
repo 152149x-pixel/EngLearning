@@ -75,46 +75,20 @@
                   </select>
                 </label>
 
-                <label class="field">
-                  <span>音色 / Voice</span>
-                  <input
-                    v-model="speechForm.voice"
-                    type="text"
-                    placeholder="例如 vivian"
-                    required
-                  >
-                </label>
-              </div>
+                <div class="field">
+                  <span>Voice</span>
+                  <div class="selected-voice">{{ voiceDisplayName(speechForm.voice) }}</div>
+                </div>
 
-              <div class="field-grid">
-                <label class="field">
+                <div class="field">
                   <span>Male Voice</span>
-                  <select v-model="speechForm.maleVoice">
-                    <option value="">使用服务默认男声</option>
-                    <option
-                      v-for="voice in maleVoiceOptions"
-                      :key="voice.id"
-                      :value="voice.id"
-                    >
-                      {{ voice.name }}{{ voice.gender ? ` · ${voice.gender}` : '' }}
-                    </option>
-                  </select>
-                </label>
+                  <div class="selected-voice">{{ voiceDisplayName(speechForm.maleVoice) }}</div>
+                </div>
 
-                <label class="field">
+                <div class="field">
                   <span>Female Voice</span>
-                  <select v-model="speechForm.femaleVoice">
-                    <option value="">使用服务默认女声</option>
-                    <option
-                      v-for="voice in femaleVoiceOptions"
-                      :key="voice.id"
-                      :value="voice.id"
-                    >
-                      {{ voice.name }}{{ voice.gender ? ` · ${voice.gender}` : '' }}
-                    </option>
-                  </select>
-                </label>
-
+                  <div class="selected-voice">{{ voiceDisplayName(speechForm.femaleVoice) }}</div>
+                </div>
                 <label class="field">
                   <span>Speed</span>
                   <input v-model.number="speechForm.speed" type="number" min="0.5" max="2" step="0.05">
@@ -132,13 +106,14 @@
                   v-for="voice in selectedSpeechProvider.voices"
                   :key="voice.id"
                   class="voice-option"
-                  :class="{ active: speechForm.voice === voice.id }"
+                  :class="{ active: speechForm.voice === voice.id || speechForm.maleVoice === voice.id || speechForm.femaleVoice === voice.id }"
                 >
-                  <button type="button" class="voice-chip" @click="speechForm.voice = voice.id">
+                  <div class="voice-chip">
                     {{ voice.name }}<span v-if="voice.gender"> · {{ voice.gender }}</span>
-                  </button>
-                  <button v-if="voice.gender?.toLowerCase() === 'male'" type="button" class="mini-btn" @click="speechForm.maleVoice = voice.id">男声</button>
-                  <button v-if="voice.gender?.toLowerCase() === 'female'" type="button" class="mini-btn" @click="speechForm.femaleVoice = voice.id">女声</button>
+                  </div>
+                  <button type="button" class="mini-btn" @click="speechForm.voice = voice.id">主声</button>
+                  <button type="button" class="mini-btn" @click="speechForm.maleVoice = voice.id">男声</button>
+                  <button type="button" class="mini-btn" @click="speechForm.femaleVoice = voice.id">女声</button>
                   <button v-if="voice.previewUrl" type="button" class="mini-btn" @click="playVoicePreview(voice.previewUrl)">试听</button>
                 </div>
               </div>
@@ -440,17 +415,14 @@ const selectedSpeechProvider = computed<SpeechProviderOption | null>(() => {
   return speechCatalog.value?.providers.find((provider) => provider.id === speechForm.providerId) ?? null
 })
 
-const maleVoiceOptions = computed(() => {
-  const voices = selectedSpeechProvider.value?.voices ?? []
-  const maleVoices = voices.filter((voice) => voice.gender?.toLowerCase() === 'male')
-  return maleVoices.length ? maleVoices : voices
-})
+const voiceDisplayName = (voiceId: string) => {
+  if (!voiceId) {
+    return '未选择'
+  }
 
-const femaleVoiceOptions = computed(() => {
-  const voices = selectedSpeechProvider.value?.voices ?? []
-  const femaleVoices = voices.filter((voice) => voice.gender?.toLowerCase() === 'female')
-  return femaleVoices.length ? femaleVoices : voices
-})
+  const voice = selectedSpeechProvider.value?.voices.find((item) => item.id === voiceId)
+  return voice ? `${voice.name}${voice.gender ? ` · ${voice.gender}` : ''}` : voiceId
+}
 
 const selectedAiProvider = computed<AiProviderFormState | null>(() => {
   return aiProviders.value.find((provider) => provider.id === selectedAiProviderId.value) ?? aiProviders.value[0] ?? null
@@ -880,6 +852,19 @@ onMounted(loadAll)
   padding: 12px 14px;
   background: #fff;
   color: var(--text-main);
+}
+
+.selected-voice {
+  width: 100%;
+  min-height: 45px;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-weight: 700;
 }
 
 .field small {
