@@ -137,7 +137,6 @@
                     <span class="voice-chip">
                       {{ voice.name }}<span v-if="voice.gender"> / {{ voice.gender }}</span>
                     </span>
-                    <span class="voice-choice-meta">{{ selectedVoiceSlotLabel }}</span>
                   </button>
                   <button
                     v-if="voice.previewUrl"
@@ -453,14 +452,6 @@ const selectedAiProviderId = ref('default')
 const selectedSpeechProvider = computed<SpeechProviderOption | null>(() => {
   return speechCatalog.value?.providers.find((provider) => provider.id === speechForm.providerId) ?? null
 })
-
-const voiceSlotLabels: Record<SpeechVoiceSlot, string> = {
-  voice: 'Voice',
-  maleVoice: 'Male Voice',
-  femaleVoice: 'Female Voice',
-}
-
-const selectedVoiceSlotLabel = computed(() => voiceSlotLabels[selectedVoiceSlot.value])
 
 const currentVoiceSlotValue = computed(() => speechForm[selectedVoiceSlot.value])
 
@@ -1004,12 +995,6 @@ onMounted(loadAll)
   color: inherit;
   cursor: pointer;
   padding: 0;
-}
-
-.voice-choice-meta {
-  color: var(--text-muted);
-  font-size: 0.78rem;
-  font-weight: 700;
 }
 
 .mini-btn {
