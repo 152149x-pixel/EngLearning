@@ -16,6 +16,7 @@ public sealed class WordLibraryService
     private readonly ILogger<WordLibraryService> _logger;
     private readonly IWebHostEnvironment _environment;
     private readonly OpenAiArticleService _openAiArticleService;
+    private readonly WordSpeechGenerationQueue _wordSpeechGenerationQueue;
     private readonly WordBankImportOptions _importOptions;
 
     public WordLibraryService(
@@ -23,12 +24,14 @@ public sealed class WordLibraryService
         ILogger<WordLibraryService> logger,
         IWebHostEnvironment environment,
         OpenAiArticleService openAiArticleService,
+        WordSpeechGenerationQueue wordSpeechGenerationQueue,
         IOptions<WordBankImportOptions> importOptions)
     {
         _connectionFactory = connectionFactory;
         _logger = logger;
         _environment = environment;
         _openAiArticleService = openAiArticleService;
+        _wordSpeechGenerationQueue = wordSpeechGenerationQueue;
         _importOptions = importOptions.Value;
     }
 
@@ -144,6 +147,7 @@ public sealed class WordLibraryService
 
         await InsertDrawnWordsAsync(connection, transaction, userId, libraryId, selectedWords, null, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        EnqueueWordSpeechGeneration(userId, selectedWords);
 
         var remainingWords = await CountRemainingWordsAsync(connection, userId, libraryId, cancellationToken);
         return new DrawWordsResponse(
@@ -192,16 +196,22 @@ public sealed class WordLibraryService
             throw new AppException(StatusCodes.Status502BadGateway, "AI did not select any valid words.");
         }
 
-        var examples = await _openAiArticleService.GeneratePhraseExamplesAsync(userId, selectedWords, cancellationToken);
-        var wordsWithExamples = selectedWords.Select(word =>
+        IReadOnlyList<GeneratedPhraseExample> generatedExamples;
+        string? examplesOpenAiResponseId;
+        try
         {
-            var example = examples.Examples.FirstOrDefault(item => string.Equals(item.Phrase, word.English, StringComparison.OrdinalIgnoreCase));
-            return word with
-            {
-                ExampleSentence = example?.Sentence,
-                ExampleTranslation = example?.Translation
-            };
-        }).ToArray();
+            var examples = await _openAiArticleService.GeneratePhraseExamplesAsync(userId, selectedWords, cancellationToken);
+            generatedExamples = examples.Examples;
+            examplesOpenAiResponseId = examples.OpenAiResponseId;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(exception, "Phrase example generation failed after AI word selection; returning fallback examples.");
+            generatedExamples = selectedWords.Select(CreateFallbackPhraseExample).ToArray();
+            examplesOpenAiResponseId = null;
+        }
+
+        var wordsWithExamples = ApplyGeneratedExamples(selectedWords, generatedExamples);
 
         var remainingWords = await CountRemainingWordsAsync(connection, userId, libraryId, cancellationToken);
         return new AiSelectWordsResponse(
@@ -215,7 +225,7 @@ public sealed class WordLibraryService
             wordsWithExamples.Select(ToResponse).ToArray(),
             remainingWords,
             selection.Reason,
-            examples.OpenAiResponseId ?? selection.OpenAiResponseId);
+            examplesOpenAiResponseId ?? selection.OpenAiResponseId);
     }
 
     public async Task<AiSelectWordsResponse> SaveAiSelectedWordsAsync(long userId, long libraryId, SaveAiSelectedWordsRequest request, CancellationToken cancellationToken)
@@ -245,6 +255,7 @@ public sealed class WordLibraryService
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await InsertDrawnWordsAsync(connection, transaction, userId, libraryId, wordsToSave, NormalizeNullable(request.OpenAiResponseId), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        EnqueueWordSpeechGeneration(userId, wordsToSave);
 
         var difficultyLevel = StudyGenerationOptions.NormalizeDifficultyLevel(request.DifficultyLevel);
         var remainingWords = await CountRemainingWordsAsync(connection, userId, libraryId, cancellationToken);
@@ -269,9 +280,9 @@ public sealed class WordLibraryService
             throw new AppException(StatusCodes.Status400BadRequest, "Word id list is required.");
         }
 
-        if (wordIds.Count > 200)
+        if (wordIds.Count > 100)
         {
-            throw new AppException(StatusCodes.Status400BadRequest, "A single article can use at most 200 words.");
+            throw new AppException(StatusCodes.Status400BadRequest, "A single article can use at most 100 words or phrases.");
         }
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
@@ -365,6 +376,31 @@ public sealed class WordLibraryService
     public static DrawnWordResponse ToResponse(DrawnWord word)
     {
         return new DrawnWordResponse(word.Id, word.LibraryId, word.English, word.Chinese, word.Position, word.DrawnAt, word.ExampleSentence, word.ExampleTranslation);
+    }
+
+    private static DrawnWord[] ApplyGeneratedExamples(
+        IReadOnlyList<DrawnWord> words,
+        IReadOnlyList<GeneratedPhraseExample> examples)
+    {
+        var exampleMap = examples.ToDictionary(static item => item.Phrase, StringComparer.OrdinalIgnoreCase);
+        return words.Select(word =>
+        {
+            var example = exampleMap.GetValueOrDefault(word.English) ?? CreateFallbackPhraseExample(word);
+            return word with
+            {
+                ExampleSentence = NormalizeNullable(example.Sentence),
+                ExampleTranslation = NormalizeNullable(example.Translation)
+            };
+        }).ToArray();
+    }
+
+    private static GeneratedPhraseExample CreateFallbackPhraseExample(DrawnWord word)
+    {
+        var phrase = word.English.Trim();
+        return new GeneratedPhraseExample(
+            phrase,
+            $"I want to use {phrase} correctly in a sentence.",
+            $"我想在句子中正确使用 {phrase}。");
     }
 
     private async Task<int> ImportFileAsync(
@@ -776,6 +812,20 @@ public sealed class WordLibraryService
         command.Parameters.AddWithValue("@userId", userId);
         command.Parameters.AddWithValue("@libraryId", libraryId);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+    }
+
+    private void EnqueueWordSpeechGeneration(long userId, IReadOnlyList<DrawnWord> words)
+    {
+        var speechWords = words
+            .Select(static word => word.English.Trim())
+            .Where(static word => !string.IsNullOrWhiteSpace(word))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (!_wordSpeechGenerationQueue.TryEnqueue(new WordSpeechGenerationBatch(userId, speechWords)))
+        {
+            _logger.LogWarning("Failed to enqueue word TTS generation for user {UserId}.", userId);
+        }
     }
 
     private string ResolveImportFolder(string? directoryPath)

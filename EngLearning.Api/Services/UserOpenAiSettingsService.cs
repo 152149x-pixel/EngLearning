@@ -63,7 +63,8 @@ public sealed class UserOpenAiSettingsService
             EndpointPath = NormalizeEndpointPath(request.EndpointPath, currentUserOptions.EndpointPath),
             MaxTokens = NormalizeMaxTokens(request.MaxTokens, currentUserOptions.MaxTokens),
             Temperature = NormalizeTemperature(request.Temperature, currentUserOptions.Temperature),
-            UseJsonResponseFormat = request.UseJsonResponseFormat ?? currentUserOptions.UseJsonResponseFormat
+            UseJsonResponseFormat = request.UseJsonResponseFormat ?? currentUserOptions.UseJsonResponseFormat,
+            TimeoutSeconds = NormalizeTimeoutSeconds(request.TimeoutSeconds, currentUserOptions.TimeoutSeconds)
         };
         var providers = request.Providers is { Count: > 0 }
             ? BuildUserProviders(request.Providers, currentProviders, legacyUserOptions)
@@ -140,6 +141,47 @@ public sealed class UserOpenAiSettingsService
         return effectiveSource.Options;
     }
 
+    public async Task<(string SourceId, string SourceName, OpenAiOptions Options)> GetModelTestOptionsAsync(
+        long userId,
+        string? source,
+        CancellationToken cancellationToken)
+    {
+        source = string.IsNullOrWhiteSpace(source) ? "effective" : source.Trim();
+        if (string.Equals(source, "official", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(source, "official-default", StringComparison.OrdinalIgnoreCase))
+        {
+            var officialOptions = ResolveOfficialDefaultOptions();
+            if (!HasApiKey(officialOptions.ApiKey))
+            {
+                throw new AppException(StatusCodes.Status400BadRequest, "Official default AI is not configured with an API key.");
+            }
+
+            return ("official-default", "Official Default AI", officialOptions);
+        }
+
+        var stored = await GetStoredSettingsAsync(userId, cancellationToken);
+        var userOptions = ResolveUserOptions(stored);
+        if (string.Equals(source, "user", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(source, "personal", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(source, "user-personal", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!HasApiKey(userOptions.ApiKey))
+            {
+                throw new AppException(StatusCodes.Status400BadRequest, "Your personal AI provider is not configured with an API key.");
+            }
+
+            return ("user-personal", "Personal AI", userOptions);
+        }
+
+        var effectiveSource = ResolveEffectiveSource(userOptions);
+        if (!effectiveSource.IsAvailable)
+        {
+            throw new AppException(StatusCodes.Status400BadRequest, "No AI provider is available to test.");
+        }
+
+        return (effectiveSource.Id, effectiveSource.Name, effectiveSource.Options);
+    }
+
     private async Task<StoredUserOpenAiSettings?> GetStoredSettingsAsync(long userId, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
@@ -178,21 +220,29 @@ public sealed class UserOpenAiSettingsService
 
     private OpenAiOptions ResolveUserOptions(StoredUserOpenAiSettings? stored)
     {
-        var legacyOptions = new OpenAiOptions
-        {
-            ApiKey = string.IsNullOrWhiteSpace(stored?.ApiKeyProtected) ? string.Empty : TryUnprotect(stored.ApiKeyProtected!).Trim(),
-            BaseUrl = NormalizeBaseUrl(stored?.BaseUrl, _defaults.BaseUrl),
-            Model = NormalizeModel(stored?.Model, _defaults.Model),
-            ApiFormat = NormalizeApiFormat(stored?.ApiFormat, _defaults.ApiFormat),
-            EndpointPath = NormalizeEndpointPath(stored?.EndpointPath, _defaults.EndpointPath),
-            MaxTokens = NormalizeMaxTokens(stored?.MaxTokens, _defaults.MaxTokens),
-            Temperature = NormalizeTemperature(stored?.Temperature, _defaults.Temperature),
-            UseJsonResponseFormat = stored?.UseJsonResponseFormat ?? _defaults.UseJsonResponseFormat
-        };
-        var providers = ResolveUserProviders(stored, legacyOptions);
-        var selectedProviderId = ResolveSelectedProviderId(stored, legacyOptions);
+        var fallbackOptions = stored is null
+            ? ResolveSystemDefaultOptions()
+            : ResolveStoredUserOptions(stored);
+        var providers = ResolveUserProviders(stored, fallbackOptions);
+        var selectedProviderId = ResolveSelectedProviderId(stored, fallbackOptions);
         return providers.FirstOrDefault(provider => string.Equals(provider.Id, selectedProviderId, StringComparison.OrdinalIgnoreCase))?.Options
-            ?? legacyOptions;
+            ?? fallbackOptions;
+    }
+
+    private OpenAiOptions ResolveStoredUserOptions(StoredUserOpenAiSettings stored)
+    {
+        return new OpenAiOptions
+        {
+            ApiKey = string.IsNullOrWhiteSpace(stored.ApiKeyProtected) ? string.Empty : TryUnprotect(stored.ApiKeyProtected!).Trim(),
+            BaseUrl = NormalizeBaseUrl(stored.BaseUrl, _defaults.BaseUrl),
+            Model = NormalizeModel(stored.Model, _defaults.Model),
+            ApiFormat = NormalizeApiFormat(stored.ApiFormat, _defaults.ApiFormat),
+            EndpointPath = NormalizeEndpointPath(stored.EndpointPath, _defaults.EndpointPath),
+            MaxTokens = NormalizeMaxTokens(stored.MaxTokens, _defaults.MaxTokens),
+            Temperature = NormalizeTemperature(stored.Temperature, _defaults.Temperature),
+            UseJsonResponseFormat = stored.UseJsonResponseFormat ?? _defaults.UseJsonResponseFormat,
+            TimeoutSeconds = NormalizeTimeoutSeconds(null, _defaults.TimeoutSeconds)
+        };
     }
 
     private IReadOnlyList<UserOpenAiProvider> ResolveUserProviders(StoredUserOpenAiSettings? stored, OpenAiOptions legacyOptions)
@@ -235,7 +285,8 @@ public sealed class UserOpenAiSettingsService
             EndpointPath = NormalizeEndpointPath(_defaults.EndpointPath, string.Empty),
             MaxTokens = NormalizeMaxTokens(_defaults.MaxTokens, 1200),
             Temperature = NormalizeTemperature(_defaults.Temperature, 0.7),
-            UseJsonResponseFormat = _defaults.UseJsonResponseFormat
+            UseJsonResponseFormat = _defaults.UseJsonResponseFormat,
+            TimeoutSeconds = NormalizeTimeoutSeconds(_defaults.TimeoutSeconds, 90)
         };
     }
 
@@ -250,7 +301,8 @@ public sealed class UserOpenAiSettingsService
             EndpointPath = NormalizeEndpointPath(_officialPreset.EndpointPath, _defaults.EndpointPath),
             MaxTokens = NormalizeMaxTokens(_officialPreset.MaxTokens, _defaults.MaxTokens),
             Temperature = NormalizeTemperature(_officialPreset.Temperature, _defaults.Temperature),
-            UseJsonResponseFormat = _officialPreset.UseJsonResponseFormat
+            UseJsonResponseFormat = _officialPreset.UseJsonResponseFormat,
+            TimeoutSeconds = NormalizeTimeoutSeconds(_officialPreset.TimeoutSeconds, _defaults.TimeoutSeconds)
         };
     }
 
@@ -313,6 +365,7 @@ public sealed class UserOpenAiSettingsService
             options.MaxTokens,
             options.Temperature,
             options.UseJsonResponseFormat,
+            options.TimeoutSeconds,
             updatedAt,
             selectedProviderId,
             providers.Select(ToUserProviderResponse).ToArray());
@@ -332,7 +385,8 @@ public sealed class UserOpenAiSettingsService
             provider.Options.EndpointPath,
             provider.Options.MaxTokens,
             provider.Options.Temperature,
-            provider.Options.UseJsonResponseFormat);
+            provider.Options.UseJsonResponseFormat,
+            provider.Options.TimeoutSeconds);
     }
 
     private static EffectiveAiSettingsResponse ToEffectiveResponse(EffectiveAiSource source)
@@ -348,7 +402,8 @@ public sealed class UserOpenAiSettingsService
             source.Options.EndpointPath,
             source.Options.MaxTokens,
             source.Options.Temperature,
-            source.Options.UseJsonResponseFormat);
+            source.Options.UseJsonResponseFormat,
+            source.Options.TimeoutSeconds);
     }
 
     private IReadOnlyList<AiSettingsPresetResponse> BuildPresets()
@@ -402,7 +457,8 @@ public sealed class UserOpenAiSettingsService
             options.EndpointPath,
             options.MaxTokens,
             options.Temperature,
-            options.UseJsonResponseFormat);
+            options.UseJsonResponseFormat,
+            options.TimeoutSeconds);
     }
 
     private IReadOnlyList<UserOpenAiProvider> BuildUserProviders(
@@ -444,7 +500,8 @@ public sealed class UserOpenAiSettingsService
                     EndpointPath = NormalizeEndpointPath(request.EndpointPath, baseOptions.EndpointPath),
                     MaxTokens = NormalizeMaxTokens(request.MaxTokens, baseOptions.MaxTokens),
                     Temperature = NormalizeTemperature(request.Temperature, baseOptions.Temperature),
-                    UseJsonResponseFormat = request.UseJsonResponseFormat ?? baseOptions.UseJsonResponseFormat
+                    UseJsonResponseFormat = request.UseJsonResponseFormat ?? baseOptions.UseJsonResponseFormat,
+                    TimeoutSeconds = NormalizeTimeoutSeconds(request.TimeoutSeconds, baseOptions.TimeoutSeconds)
                 }));
         }
 
@@ -463,7 +520,8 @@ public sealed class UserOpenAiSettingsService
             provider.Options.EndpointPath,
             provider.Options.MaxTokens,
             provider.Options.Temperature,
-            provider.Options.UseJsonResponseFormat)).ToArray();
+            provider.Options.UseJsonResponseFormat,
+            provider.Options.TimeoutSeconds)).ToArray();
 
         return JsonSerializer.Serialize(storedProviders, JsonOptions);
     }
@@ -492,7 +550,8 @@ public sealed class UserOpenAiSettingsService
                         EndpointPath = NormalizeEndpointPath(provider.EndpointPath, _defaults.EndpointPath),
                         MaxTokens = NormalizeMaxTokens(provider.MaxTokens, _defaults.MaxTokens),
                         Temperature = NormalizeTemperature(provider.Temperature, _defaults.Temperature),
-                        UseJsonResponseFormat = provider.UseJsonResponseFormat
+                        UseJsonResponseFormat = provider.UseJsonResponseFormat,
+                        TimeoutSeconds = NormalizeTimeoutSeconds(provider.TimeoutSeconds, _defaults.TimeoutSeconds)
                     }))
                 .ToArray();
         }
@@ -586,12 +645,17 @@ public sealed class UserOpenAiSettingsService
 
     private static int NormalizeMaxTokens(int? value, int fallback)
     {
-        return Math.Clamp(value ?? fallback, 200, 4000);
+        return Math.Clamp(value ?? fallback, 200, 24000);
     }
 
     private static double NormalizeTemperature(double? value, double fallback)
     {
         return Math.Clamp(value ?? fallback, 0, 2);
+    }
+
+    private static int NormalizeTimeoutSeconds(int? value, int fallback)
+    {
+        return Math.Clamp(value ?? fallback, 5, 600);
     }
 
     private static string? GetNullableString(MySqlDataReader reader, string columnName)
@@ -614,7 +678,8 @@ public sealed class UserOpenAiSettingsService
             && string.Equals(left.EndpointPath, right.EndpointPath, StringComparison.OrdinalIgnoreCase)
             && left.MaxTokens == right.MaxTokens
             && Math.Abs(left.Temperature - right.Temperature) < 0.0001
-            && left.UseJsonResponseFormat == right.UseJsonResponseFormat;
+            && left.UseJsonResponseFormat == right.UseJsonResponseFormat
+            && left.TimeoutSeconds == right.TimeoutSeconds;
     }
 
     private static string MaskApiKey(string apiKey)
@@ -652,7 +717,8 @@ public sealed class UserOpenAiSettingsService
         string EndpointPath,
         int MaxTokens,
         double Temperature,
-        bool UseJsonResponseFormat);
+        bool UseJsonResponseFormat,
+        int? TimeoutSeconds);
 
     private sealed record UserOpenAiProvider(
         string Id,

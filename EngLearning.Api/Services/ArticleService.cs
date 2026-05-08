@@ -9,6 +9,8 @@ namespace EngLearning.Api.Services;
 public sealed class ArticleService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private const int MaxPreviewArticleItems = 4;
+    private const int PreferredWordsPerPreviewArticle = 30;
 
     private readonly MySqlConnectionFactory _connectionFactory;
     private readonly WordLibraryService _wordLibraryService;
@@ -35,34 +37,49 @@ public sealed class ArticleService
         var words = await _wordLibraryService.GetUserWordsByIdsAsync(userId, distinctWordIds, cancellationToken);
         var outputMode = StudyGenerationOptions.NormalizeOutputMode(request.OutputMode);
         var difficultyLevel = StudyGenerationOptions.NormalizeDifficultyLevel(request.DifficultyLevel);
+        var length = StudyGenerationOptions.NormalizeArticleLength(request.Length);
         var levelName = StudyGenerationOptions.ResolveLevelName(request.Level, difficultyLevel);
         var topic = NormalizeNullable(request.Topic);
         var genre = NormalizeNullable(request.Genre);
 
-        var generatedArticle = await _openAiArticleService.GenerateArticleAsync(
-            userId,
-            words,
-            topic,
-            levelName,
-            request.Paragraphs,
-            outputMode,
-            genre,
-            difficultyLevel,
-            cancellationToken);
+        var wordChunks = SplitPreviewWords(words);
+        var items = new List<GeneratedArticleItemResponse>(wordChunks.Count);
+        var createdAt = DateTimeOffset.UtcNow;
 
-        return new GenerateArticleResponse(
-            0,
-            generatedArticle.Title,
-            outputMode,
-            topic,
-            genre,
-            levelName,
-            difficultyLevel,
-            ToGeneratedContentResponse(generatedArticle.Article),
-            ToGeneratedContentResponse(generatedArticle.Dialogue),
-            words.Select(WordLibraryService.ToResponse).ToArray(),
-            generatedArticle.OpenAiResponseId,
-            DateTimeOffset.UtcNow);
+        for (var index = 0; index < wordChunks.Count; index++)
+        {
+            var chunk = wordChunks[index];
+            var itemTopic = wordChunks.Count == 1
+                ? topic
+                : BuildPartTopic(topic, index + 1, wordChunks.Count);
+            var generatedArticle = await _openAiArticleService.GenerateArticleAsync(
+                userId,
+                chunk,
+                itemTopic,
+                levelName,
+                request.Paragraphs,
+                length,
+                outputMode,
+                genre,
+                difficultyLevel,
+                cancellationToken);
+            EnsureGeneratedArticleUsesAllTerms(generatedArticle, chunk, outputMode);
+
+            items.Add(ToGeneratedArticleItemResponse(
+                index + 1,
+                0,
+                generatedArticle,
+                outputMode,
+                itemTopic,
+                genre,
+                levelName,
+                difficultyLevel,
+                length,
+                chunk,
+                createdAt));
+        }
+
+        return ToGenerateArticleResponse(items);
     }
 
     public async Task<GenerateArticleResponse> SaveGeneratedAsync(long userId, SaveGeneratedArticleRequest request, CancellationToken cancellationToken)
@@ -76,6 +93,7 @@ public sealed class ArticleService
         var words = await _wordLibraryService.GetUserWordsByIdsAsync(userId, wordIds, cancellationToken);
         var difficultyLevel = StudyGenerationOptions.NormalizeDifficultyLevel(request.DifficultyLevel);
         var outputMode = StudyGenerationOptions.NormalizeOutputMode(request.OutputMode);
+        var length = StudyGenerationOptions.NormalizeArticleLength(request.Length);
         var levelName = StudyGenerationOptions.ResolveLevelName(request.Level, difficultyLevel);
         var topic = NormalizeNullable(request.Topic);
         var genre = NormalizeNullable(request.Genre);
@@ -97,22 +115,24 @@ public sealed class ArticleService
             outputMode,
             genre,
             difficultyLevel,
+            length,
             createdAt,
             cancellationToken);
 
-        return new GenerateArticleResponse(
+        var item = ToGeneratedArticleItemResponse(
+            1,
             articleId,
-            generatedArticle.Title,
+            generatedArticle,
             outputMode,
             topic,
             genre,
             levelName,
             difficultyLevel,
-            ToGeneratedContentResponse(generatedArticle.Article),
-            ToGeneratedContentResponse(generatedArticle.Dialogue),
-            words.Select(WordLibraryService.ToResponse).ToArray(),
-            generatedArticle.OpenAiResponseId,
+            length,
+            words,
             createdAt);
+
+        return ToGenerateArticleResponse([item]);
     }
 
     public async Task<IReadOnlyList<ArticleSummaryResponse>> GetArticlesAsync(long userId, CancellationToken cancellationToken)
@@ -120,7 +140,7 @@ public sealed class ArticleService
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = new MySqlCommand(
             """
-            SELECT id, title, topic, level_name, difficulty_level, output_mode, genre, created_at
+            SELECT id, title, topic, level_name, difficulty_level, article_length, output_mode, genre, created_at
             FROM articles
             WHERE user_id = @userId
             ORDER BY created_at DESC
@@ -140,6 +160,7 @@ public sealed class ArticleService
                 GetNullableString(reader, "topic"),
                 StudyGenerationOptions.ResolveLevelName(GetNullableString(reader, "level_name"), difficultyLevel),
                 difficultyLevel,
+                StudyGenerationOptions.NormalizeArticleLength(GetNullableString(reader, "article_length")),
                 StudyGenerationOptions.NormalizeOutputMode(GetNullableString(reader, "output_mode")),
                 GetNullableString(reader, "genre"),
                 new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime("created_at"), DateTimeKind.Utc))));
@@ -156,6 +177,7 @@ public sealed class ArticleService
             SELECT id, title, content, translation, sentence_analysis_json,
                    dialogue_content, dialogue_translation, dialogue_sentence_analysis_json,
                    topic, level_name, difficulty_level, output_mode, genre,
+                   article_length,
                    openai_response_id, created_at
             FROM articles
             WHERE id = @articleId AND user_id = @userId
@@ -186,6 +208,7 @@ public sealed class ArticleService
         var difficultyLevel = NormalizeStoredDifficultyLevel(reader);
         var levelName = StudyGenerationOptions.ResolveLevelName(GetNullableString(reader, "level_name"), difficultyLevel);
         var outputMode = StudyGenerationOptions.NormalizeOutputMode(GetNullableString(reader, "output_mode"));
+        var length = StudyGenerationOptions.NormalizeArticleLength(GetNullableString(reader, "article_length"));
         var genre = GetNullableString(reader, "genre");
         var openAiResponseId = GetNullableString(reader, "openai_response_id");
         var createdAt = new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime("created_at"), DateTimeKind.Utc));
@@ -200,6 +223,7 @@ public sealed class ArticleService
             genre,
             levelName,
             difficultyLevel,
+            length,
             CreateGeneratedContentResponse(articleContent, articleTranslation, articleSentenceAnalyses),
             CreateGeneratedContentResponse(dialogueContent, dialogueTranslation, dialogueSentenceAnalyses),
             openAiResponseId,
@@ -216,6 +240,7 @@ public sealed class ArticleService
         string outputMode,
         string? genre,
         int difficultyLevel,
+        string length,
         DateTimeOffset createdAt,
         CancellationToken cancellationToken)
     {
@@ -232,12 +257,12 @@ public sealed class ArticleService
                 """
                 INSERT INTO articles (
                     user_id, library_id, title, content, translation, sentence_analysis_json,
-                    topic, level_name, difficulty_level, output_mode, genre,
+                    topic, level_name, difficulty_level, output_mode, article_length, genre,
                     dialogue_content, dialogue_translation, dialogue_sentence_analysis_json,
                     openai_response_id, raw_openai_text, created_at)
                 VALUES (
                     @userId, @libraryId, @title, @content, @translation, @sentenceAnalysisJson,
-                    @topic, @level, @difficultyLevel, @outputMode, @genre,
+                    @topic, @level, @difficultyLevel, @outputMode, @articleLength, @genre,
                     @dialogueContent, @dialogueTranslation, @dialogueSentenceAnalysisJson,
                     @openAiResponseId, @rawOpenAiText, @createdAt)
                 """,
@@ -253,6 +278,7 @@ public sealed class ArticleService
             articleCommand.Parameters.AddWithValue("@level", levelName);
             articleCommand.Parameters.AddWithValue("@difficultyLevel", difficultyLevel);
             articleCommand.Parameters.AddWithValue("@outputMode", outputMode);
+            articleCommand.Parameters.AddWithValue("@articleLength", length);
             articleCommand.Parameters.AddWithValue("@genre", ToDbValue(genre));
             articleCommand.Parameters.AddWithValue("@dialogueContent", ToDbValue(article.Dialogue?.Content));
             articleCommand.Parameters.AddWithValue("@dialogueTranslation", ToDbValue(article.Dialogue?.Translation));
@@ -380,6 +406,118 @@ public sealed class ArticleService
             item.Translation,
             item.Pattern,
             item.Analysis)).ToArray();
+    }
+
+    private static IReadOnlyList<IReadOnlyList<DrawnWord>> SplitPreviewWords(IReadOnlyList<DrawnWord> words)
+    {
+        if (words.Count <= PreferredWordsPerPreviewArticle)
+        {
+            return [words];
+        }
+
+        var chunkCount = Math.Min(MaxPreviewArticleItems, (int)Math.Ceiling(words.Count / (double)PreferredWordsPerPreviewArticle));
+        var chunkSize = (int)Math.Ceiling(words.Count / (double)chunkCount);
+        return words
+            .Select((word, index) => (word, index))
+            .GroupBy(item => item.index / chunkSize)
+            .Select(group => (IReadOnlyList<DrawnWord>)group.Select(static item => item.word).ToArray())
+            .ToArray();
+    }
+
+    private static string? BuildPartTopic(string? topic, int index, int total)
+    {
+        if (total <= 1)
+        {
+            return topic;
+        }
+
+        var baseTopic = string.IsNullOrWhiteSpace(topic) ? "a connected English study story" : topic.Trim();
+        return $"{baseTopic} (part {index} of {total})";
+    }
+
+    private static GeneratedArticleItemResponse ToGeneratedArticleItemResponse(
+        int index,
+        long articleId,
+        GeneratedArticle generatedArticle,
+        string outputMode,
+        string? topic,
+        string? genre,
+        string levelName,
+        int difficultyLevel,
+        string length,
+        IReadOnlyList<DrawnWord> words,
+        DateTimeOffset createdAt)
+    {
+        return new GeneratedArticleItemResponse(
+            index,
+            articleId,
+            generatedArticle.Title,
+            outputMode,
+            topic,
+            genre,
+            levelName,
+            difficultyLevel,
+            length,
+            ToGeneratedContentResponse(generatedArticle.Article),
+            ToGeneratedContentResponse(generatedArticle.Dialogue),
+            words.Select(WordLibraryService.ToResponse).ToArray(),
+            generatedArticle.OpenAiResponseId,
+            createdAt);
+    }
+
+    private static GenerateArticleResponse ToGenerateArticleResponse(IReadOnlyList<GeneratedArticleItemResponse> items)
+    {
+        var first = items.First();
+        return new GenerateArticleResponse(
+            first.ArticleId,
+            first.Title,
+            first.OutputMode,
+            first.Topic,
+            first.Genre,
+            first.Level,
+            first.DifficultyLevel,
+            first.Length,
+            first.Article,
+            first.Dialogue,
+            first.Words,
+            first.OpenAiResponseId,
+            first.CreatedAt,
+            items);
+    }
+
+    private static void EnsureGeneratedArticleUsesAllTerms(GeneratedArticle article, IReadOnlyList<DrawnWord> words, string outputMode)
+    {
+        var blocks = new List<(string Name, string? Content)>();
+        if (outputMode != StudyGenerationOptions.Dialogue)
+        {
+            blocks.Add(("article", article.Article?.Content));
+        }
+
+        if (outputMode != StudyGenerationOptions.Article)
+        {
+            blocks.Add(("dialogue", article.Dialogue?.Content));
+        }
+
+        foreach (var (name, content) in blocks)
+        {
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                continue;
+            }
+
+            var missingTerms = words
+                .Select(static word => word.English.Trim())
+                .Where(static term => !string.IsNullOrWhiteSpace(term))
+                .Where(term => content.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0)
+                .Take(10)
+                .ToArray();
+            if (missingTerms.Length > 0)
+            {
+                throw new AppException(
+                    StatusCodes.Status502BadGateway,
+                    $"AI generated {name} is missing required words or phrases: {string.Join(", ", missingTerms)}");
+            }
+        }
     }
 
     private static object ToDbValue(string? value)

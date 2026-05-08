@@ -196,9 +196,10 @@ Article generation and AI word selection now support both a server-managed offic
 - save per-user settings through `PUT /api/ai/settings`
 - read current settings plus built-in presets through `GET /api/ai/settings`
 - the API key is stored encrypted in the database
-- `appsettings.json` `OpenAI` section is the fallback template for the user's personal form values
+- `appsettings.json` `OpenAI` section is the default first personal AI provider for users who have not saved AI settings yet
 - `appsettings.json` `OpenAIOfficialDefault` is the shared official default AI used when the user has not saved a personal API key
 - runtime priority is: personal API key > `OpenAIOfficialDefault` > `OpenAI`
+- users can save multiple personal AI providers and switch the active provider through `selectedProviderId`
 
 For DeepSeek:
 
@@ -234,7 +235,7 @@ For the shared official default AI:
 - `presets`: built-in presets such as `official-default`
 
 If the user has saved a personal API key, that personal configuration is used.
-If the user has not saved a personal API key, the backend falls back to the shared `OpenAIOfficialDefault` configuration.
+If the user has not saved AI settings yet, the first personal provider returned by `GET /api/ai/settings` is initialized from the `OpenAI` section, including its API key when configured. If the selected personal provider has no key, the backend falls back to the shared `OpenAIOfficialDefault` configuration.
 
 Example request:
 

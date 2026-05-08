@@ -8,8 +8,13 @@ public sealed class MySqlConnectionFactory
 
     public MySqlConnectionFactory(IConfiguration configuration)
     {
-        _connectionString = configuration.GetConnectionString("Default")
+        var connectionString = configuration.GetConnectionString("Default")
             ?? throw new InvalidOperationException("Missing ConnectionStrings:Default MySQL connection string.");
+        var builder = new MySqlConnectionStringBuilder(connectionString)
+        {
+            ConnectionReset = false
+        };
+        _connectionString = builder.ConnectionString;
     }
 
     public async ValueTask<MySqlConnection> OpenConnectionAsync(CancellationToken cancellationToken)

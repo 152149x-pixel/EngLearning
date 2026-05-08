@@ -26,6 +26,7 @@ public sealed class DatabaseInitializer
         await EnsureColumnAsync(connection, "articles", "sentence_analysis_json", "LONGTEXT NULL", cancellationToken);
         await EnsureColumnAsync(connection, "articles", "difficulty_level", "INT NULL", cancellationToken);
         await EnsureColumnAsync(connection, "articles", "output_mode", "VARCHAR(20) NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "articles", "article_length", "VARCHAR(20) NOT NULL DEFAULT 'medium'", cancellationToken);
         await EnsureColumnAsync(connection, "articles", "genre", "VARCHAR(100) NULL", cancellationToken);
         await EnsureColumnAsync(connection, "articles", "dialogue_content", "LONGTEXT NULL", cancellationToken);
         await EnsureColumnAsync(connection, "articles", "dialogue_translation", "LONGTEXT NULL", cancellationToken);
@@ -35,7 +36,15 @@ public sealed class DatabaseInitializer
         await EnsureColumnAsync(connection, "drawn_words", "openai_response_id", "VARCHAR(100) NULL", cancellationToken);
         await EnsureColumnAsync(connection, "user_openai_settings", "selected_provider_id", "VARCHAR(80) NULL", cancellationToken);
         await EnsureColumnAsync(connection, "user_openai_settings", "providers_json", "LONGTEXT NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "user_speech_settings", "speed", "DECIMAL(4,2) NOT NULL DEFAULT 1.00", cancellationToken);
+        await EnsureColumnAsync(connection, "user_speech_settings", "male_voice", "VARCHAR(120) NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "user_speech_settings", "female_voice", "VARCHAR(120) NULL", cancellationToken);
         await EnsureColumnAsync(connection, "generated_audio", "provider_id", "VARCHAR(40) NOT NULL DEFAULT 'mimo'", cancellationToken);
+        await EnsureColumnAsync(connection, "current_affairs_readings", "article_index", "INT NOT NULL DEFAULT 1", cancellationToken);
+        await DropIndexIfExistsAsync(connection, "current_affairs_readings", "ux_current_affairs_reading_day", cancellationToken);
+        await EnsureIndexAsync(connection, "current_affairs_readings", "ix_current_affairs_day_index", "KEY ix_current_affairs_day_index (reading_day, article_index)", cancellationToken);
+        await EnsureIndexAsync(connection, "generation_jobs", "ix_generation_jobs_user_created", "KEY ix_generation_jobs_user_created (user_id, created_at)", cancellationToken);
+        await EnsureIndexAsync(connection, "generation_jobs", "ix_generation_jobs_status_created", "KEY ix_generation_jobs_status_created (status, created_at)", cancellationToken);
     }
 
     private static readonly string[] SchemaStatements =
@@ -66,6 +75,27 @@ public sealed class DatabaseInitializer
         ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
         """,
         """
+        CREATE TABLE IF NOT EXISTS generation_jobs (
+            id BIGINT NOT NULL AUTO_INCREMENT,
+            user_id BIGINT NOT NULL,
+            job_type VARCHAR(40) NOT NULL,
+            status VARCHAR(20) NOT NULL,
+            title VARCHAR(200) NULL,
+            request_payload_json LONGTEXT NOT NULL,
+            result_payload_json LONGTEXT NULL,
+            result_resource_type VARCHAR(40) NULL,
+            result_resource_id BIGINT NULL,
+            error_message TEXT NULL,
+            created_at DATETIME(6) NOT NULL,
+            started_at DATETIME(6) NULL,
+            completed_at DATETIME(6) NULL,
+            PRIMARY KEY (id),
+            KEY ix_generation_jobs_user_id (user_id),
+            KEY ix_generation_jobs_status (status),
+            CONSTRAINT fk_generation_jobs_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
+        """,
+        """
         CREATE TABLE IF NOT EXISTS user_openai_settings (
             user_id BIGINT NOT NULL,
             api_key_protected TEXT NULL,
@@ -89,6 +119,9 @@ public sealed class DatabaseInitializer
             user_id BIGINT NOT NULL,
             provider_id VARCHAR(40) NOT NULL,
             voice VARCHAR(120) NOT NULL,
+            male_voice VARCHAR(120) NULL,
+            female_voice VARCHAR(120) NULL,
+            speed DECIMAL(4,2) NOT NULL DEFAULT 1.00,
             created_at DATETIME(6) NOT NULL,
             updated_at DATETIME(6) NOT NULL,
             PRIMARY KEY (user_id),
@@ -154,6 +187,7 @@ public sealed class DatabaseInitializer
             level_name VARCHAR(80) NULL,
             difficulty_level INT NULL,
             output_mode VARCHAR(20) NULL,
+            article_length VARCHAR(20) NOT NULL DEFAULT 'medium',
             genre VARCHAR(100) NULL,
             dialogue_content LONGTEXT NULL,
             dialogue_translation LONGTEXT NULL,
@@ -284,6 +318,43 @@ public sealed class DatabaseInitializer
             PRIMARY KEY (id),
             KEY ix_ai_practice_questions_practice_id (practice_id),
             CONSTRAINT fk_ai_practice_questions_practice FOREIGN KEY (practice_id) REFERENCES ai_practices(id) ON DELETE CASCADE
+        ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS current_affairs_readings (
+            id BIGINT NOT NULL AUTO_INCREMENT,
+            reading_day DATE NOT NULL,
+            title VARCHAR(200) NOT NULL,
+            topic VARCHAR(200) NOT NULL,
+            genre VARCHAR(100) NOT NULL,
+            level_name VARCHAR(80) NOT NULL,
+            difficulty_level INT NOT NULL,
+            passage LONGTEXT NOT NULL,
+            translation LONGTEXT NOT NULL,
+            headlines_json LONGTEXT NOT NULL,
+            openai_response_id VARCHAR(100) NULL,
+            raw_openai_text LONGTEXT NULL,
+            generated_at DATETIME(6) NOT NULL,
+            article_index INT NOT NULL DEFAULT 1,
+            PRIMARY KEY (id),
+            KEY ix_current_affairs_day_index (reading_day, article_index),
+            KEY ix_current_affairs_generated_at (generated_at)
+        ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS current_affairs_questions (
+            id BIGINT NOT NULL AUTO_INCREMENT,
+            reading_id BIGINT NOT NULL,
+            order_index INT NOT NULL,
+            question_type VARCHAR(32) NOT NULL,
+            prompt_text TEXT NOT NULL,
+            options_json LONGTEXT NOT NULL,
+            correct_index INT NOT NULL,
+            explanation TEXT NULL,
+            created_at DATETIME(6) NOT NULL,
+            PRIMARY KEY (id),
+            KEY ix_current_affairs_questions_reading_id (reading_id),
+            CONSTRAINT fk_current_affairs_questions_reading FOREIGN KEY (reading_id) REFERENCES current_affairs_readings(id) ON DELETE CASCADE
         ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
         """,
         """
@@ -428,5 +499,35 @@ public sealed class DatabaseInitializer
         var sql = $"ALTER TABLE `{tableName}` DROP INDEX `{indexName}`";
         await using var dropCommand = new MySqlCommand(sql, connection);
         await dropCommand.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task EnsureIndexAsync(
+        MySqlConnection connection,
+        string tableName,
+        string indexName,
+        string definition,
+        CancellationToken cancellationToken)
+    {
+        await using var existsCommand = new MySqlCommand(
+            """
+            SELECT COUNT(*)
+            FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = @tableName
+              AND INDEX_NAME = @indexName
+            """,
+            connection);
+        existsCommand.Parameters.AddWithValue("@tableName", tableName);
+        existsCommand.Parameters.AddWithValue("@indexName", indexName);
+
+        var exists = Convert.ToInt32(await existsCommand.ExecuteScalarAsync(cancellationToken)) > 0;
+        if (exists)
+        {
+            return;
+        }
+
+        var sql = $"ALTER TABLE `{tableName}` ADD {definition}";
+        await using var addCommand = new MySqlCommand(sql, connection);
+        await addCommand.ExecuteNonQueryAsync(cancellationToken);
     }
 }

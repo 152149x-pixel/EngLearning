@@ -16,6 +16,7 @@ builder.Logging.AddDebug();
 builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
 builder.Services.Configure<OpenAiOptions>(builder.Configuration.GetSection(OpenAiOptions.SectionName));
 builder.Services.Configure<OpenAiOfficialPresetOptions>(builder.Configuration.GetSection(OpenAiOfficialPresetOptions.SectionName));
+builder.Services.Configure<CurrentAffairsSearchOpenAiOptions>(builder.Configuration.GetSection(CurrentAffairsSearchOpenAiOptions.SectionName));
 builder.Services.Configure<SpeechOptions>(builder.Configuration.GetSection(SpeechOptions.SectionName));
 builder.Services.Configure<WordBankImportOptions>(builder.Configuration.GetSection(WordBankImportOptions.SectionName));
 var dataProtectionKeysPath = Path.Combine(builder.Environment.ContentRootPath, ".keys");
@@ -74,6 +75,9 @@ builder.Services.AddSingleton<MySqlConnectionFactory>();
 builder.Services.AddSingleton<PasswordHasher>();
 builder.Services.AddSingleton<SessionTokenService>();
 builder.Services.AddHostedService<DatabaseInitializationHostedService>();
+builder.Services.AddHostedService<CurrentAffairsReadingHostedService>();
+builder.Services.AddHostedService<GenerationJobWorker>();
+builder.Services.AddHostedService<WordSpeechGenerationWorker>();
 builder.Services.AddScoped<DatabaseInitializer>();
 builder.Services.AddScoped<UserService>();
 builder.Services.AddScoped<UserOpenAiSettingsService>();
@@ -86,9 +90,22 @@ builder.Services.AddScoped<ExamService>();
 builder.Services.AddScoped<AiPracticeService>();
 builder.Services.AddScoped<ListeningPracticeService>();
 builder.Services.AddScoped<WritingPracticeService>();
-builder.Services.AddHttpClient<OpenAiArticleService>(client =>
+builder.Services.AddScoped<CurrentAffairsReadingService>();
+builder.Services.AddSingleton<GenerationJobQueue>();
+builder.Services.AddSingleton<WordSpeechGenerationQueue>();
+builder.Services.AddScoped<GenerationJobService>();
+builder.Services.AddHttpClient<CurrentAffairsSearchSkill>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(90);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("EngLearning.Api/1.0");
+});
+builder.Services.AddHttpClient<AiModelTestService>(client =>
+{
+    client.Timeout = Timeout.InfiniteTimeSpan;
+});
+builder.Services.AddHttpClient<OpenAiArticleService>(client =>
+{
+    client.Timeout = Timeout.InfiniteTimeSpan;
 });
 builder.Services.AddHttpClient<SpeechService>(client =>
 {
@@ -220,5 +237,6 @@ app.MapExamEndpoints();
 app.MapPracticeEndpoints();
 app.MapListeningPracticeEndpoints();
 app.MapWritingPracticeEndpoints();
+app.MapGenerationJobEndpoints();
 
 await app.RunAsync();

@@ -15,7 +15,7 @@ public static class WritingPracticeEndpoints
         group.MapPost("/generate", async (
             HttpContext httpContext,
             GenerateWritingPracticeRequest request,
-            WritingPracticeService service,
+            GenerationJobService service,
             CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
@@ -23,7 +23,7 @@ public static class WritingPracticeEndpoints
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.GenerateAsync(user.Id, request, cancellationToken));
+            return Results.Ok(await service.GenerateWritingPracticeLoggedAsync(user.Id, request, cancellationToken));
         })
         .WithSummary("Generate a writing prompt, model essay, and analysis");
 

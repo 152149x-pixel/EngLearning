@@ -86,6 +86,23 @@
                 </label>
               </div>
 
+              <div class="field-grid">
+                <label class="field">
+                  <span>Male Voice</span>
+                  <input v-model="speechForm.maleVoice" type="text" placeholder="male voice id">
+                </label>
+
+                <label class="field">
+                  <span>Female Voice</span>
+                  <input v-model="speechForm.femaleVoice" type="text" placeholder="female voice id">
+                </label>
+
+                <label class="field">
+                  <span>Speed</span>
+                  <input v-model.number="speechForm.speed" type="number" min="0.5" max="2" step="0.05">
+                </label>
+              </div>
+
               <div v-if="selectedSpeechProvider" class="provider-meta">
                 <div><strong>说明：</strong>{{ selectedSpeechProvider.description || '无' }}</div>
                 <div><strong>模型：</strong>{{ selectedSpeechProvider.model }}</div>
@@ -272,6 +289,13 @@
                     </label>
                   </div>
 
+                  <div class="field-grid">
+                    <label class="field">
+                      <span>Timeout Seconds</span>
+                      <input v-model.number="selectedAiProvider.timeoutSeconds" type="number" min="5" max="600" required>
+                    </label>
+                  </div>
+
                   <label class="field checkbox-field">
                     <input v-model="selectedAiProvider.useJsonResponseFormat" type="checkbox">
                     <span>使用 JSON Response Format</span>
@@ -341,12 +365,16 @@ interface AiProviderFormState {
   maxTokens: number
   temperature: number
   useJsonResponseFormat: boolean
+  timeoutSeconds: number
   clearApiKey: boolean
 }
 
 interface SpeechFormState {
   providerId: string
   voice: string
+  maleVoice: string
+  femaleVoice: string
+  speed: number
 }
 
 const loading = ref(true)
@@ -366,6 +394,9 @@ const speechSuccessMessage = ref('')
 const speechForm = reactive<SpeechFormState>({
   providerId: '',
   voice: '',
+  maleVoice: '',
+  femaleVoice: '',
+  speed: 1,
 })
 
 const aiProviders = ref<AiProviderFormState[]>([])
@@ -428,6 +459,7 @@ const createProviderFromSettings = (settings: UserAiSettings): UserAiProvider =>
   maxTokens: settings.maxTokens,
   temperature: settings.temperature,
   useJsonResponseFormat: settings.useJsonResponseFormat,
+  timeoutSeconds: settings.timeoutSeconds,
 })
 
 const toProviderForm = (provider: UserAiProvider): AiProviderFormState => ({
@@ -442,6 +474,7 @@ const toProviderForm = (provider: UserAiProvider): AiProviderFormState => ({
   maxTokens: provider.maxTokens,
   temperature: provider.temperature,
   useJsonResponseFormat: provider.useJsonResponseFormat,
+  timeoutSeconds: provider.timeoutSeconds,
   clearApiKey: false,
 })
 
@@ -472,6 +505,7 @@ const addAiProvider = () => {
     maxTokens: source?.maxTokens || fallback?.maxTokens || 1200,
     temperature: source?.temperature ?? fallback?.temperature ?? 0.7,
     useJsonResponseFormat: source?.useJsonResponseFormat ?? fallback?.useJsonResponseFormat ?? false,
+    timeoutSeconds: source?.timeoutSeconds || fallback?.timeoutSeconds || 120,
     clearApiKey: false,
   })
 
@@ -492,6 +526,9 @@ const removeAiProvider = (id: string) => {
 const applySpeechUserSettings = (catalog: SpeechSettingsCatalogResponse) => {
   speechForm.providerId = catalog.userSettings.providerId
   speechForm.voice = catalog.userSettings.voice
+  speechForm.maleVoice = catalog.userSettings.maleVoice
+  speechForm.femaleVoice = catalog.userSettings.femaleVoice
+  speechForm.speed = catalog.userSettings.speed
 }
 
 const applyAiPreset = (preset: AiSettingsPreset) => {
@@ -507,6 +544,7 @@ const applyAiPreset = (preset: AiSettingsPreset) => {
   provider.maxTokens = preset.maxTokens
   provider.temperature = preset.temperature
   provider.useJsonResponseFormat = preset.useJsonResponseFormat
+  provider.timeoutSeconds = preset.timeoutSeconds
   provider.clearApiKey = false
 
   aiError.value = ''
@@ -586,6 +624,7 @@ const saveAiSettings = async () => {
     maxTokens: Number(item.maxTokens),
     temperature: Number(item.temperature),
     useJsonResponseFormat: item.useJsonResponseFormat,
+    timeoutSeconds: Number(item.timeoutSeconds),
     clearApiKey: item.clearApiKey,
   }))
 
@@ -598,6 +637,7 @@ const saveAiSettings = async () => {
     maxTokens: Number(provider.maxTokens),
     temperature: Number(provider.temperature),
     useJsonResponseFormat: provider.useJsonResponseFormat,
+    timeoutSeconds: Number(provider.timeoutSeconds),
     clearApiKey: provider.clearApiKey,
     selectedProviderId: provider.id,
     providers: providersPayload,
@@ -623,6 +663,9 @@ const saveSpeechSettings = async () => {
   const payload: SaveUserSpeechSettingsRequest = {
     providerId: speechForm.providerId.trim(),
     voice: speechForm.voice.trim() || null,
+    maleVoice: speechForm.maleVoice.trim() || null,
+    femaleVoice: speechForm.femaleVoice.trim() || null,
+    speed: Number(speechForm.speed),
   }
 
   try {

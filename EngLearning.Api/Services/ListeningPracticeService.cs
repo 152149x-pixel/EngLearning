@@ -50,12 +50,15 @@ public sealed class ListeningPracticeService
             generateQuestions,
             cancellationToken);
 
+        var speechSourceKind = contentType == StudyGenerationOptions.Dialogue
+            ? "dialogue"
+            : "listening";
         var speech = await _speechService.GenerateSpeechAsync(
             userId,
             new GenerateSpeechRequest(
                 null,
                 generated.Content,
-                "listening",
+                speechSourceKind,
                 request.ProviderId,
                 request.Voice,
                 request.ResponseFormat,

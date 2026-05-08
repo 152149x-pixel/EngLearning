@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using EngLearning.Api.Contracts;
 using EngLearning.Api.Data;
 using EngLearning.Api.Models;
@@ -13,6 +14,12 @@ public sealed class SpeechService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly HashSet<string> AllowedFormats = ["mp3", "wav", "opus", "aac", "flac", "pcm"];
+    private static readonly Regex DialogueLabelRegex = new(
+        @"(?:^|\n|\s)(?:[-*]\s*)?(?:\d+[\).]\s*)?(?:\*\*)?(?<speaker>[A-Z][A-Za-z0-9 .'\-]{0,38})(?:\*\*)?\s*[:\uFF1A]\s*",
+        RegexOptions.Compiled);
+    private static readonly Regex DialogueLinePrefixRegex = new(
+        @"^(?:[-*]\s*)?(?:\d+[\).]\s*)?(?:\*\*)?(?<speaker>[A-Za-z][A-Za-z0-9 .'\-]{0,38})(?:\*\*)?\s*[:\uFF1A]\s*(?<text>.+)$",
+        RegexOptions.Compiled);
 
     private readonly MySqlConnectionFactory _connectionFactory;
     private readonly HttpClient _httpClient;
@@ -40,9 +47,11 @@ public sealed class SpeechService
             userId,
             request.ProviderId,
             request.Voice,
+            request.Speed,
             cancellationToken);
         var provider = settings.Provider;
         var voice = settings.Voice;
+        var speed = settings.Speed;
 
         var sourceKind = NormalizeSourceKind(request.SourceKind, request.ArticleId, request.Text);
         var (articleId, text) = await ResolveSourceTextAsync(userId, request.ArticleId, request.Text, sourceKind, cancellationToken);
@@ -57,9 +66,12 @@ public sealed class SpeechService
         }
 
         var responseFormat = NormalizeFormat(request.ResponseFormat, provider.ResponseFormat);
-        var speed = Math.Clamp(request.Speed ?? provider.Speed, 0.25, 4.0);
         var instructions = ResolveInstructions(provider, request.Instructions);
-        var cacheKey = BuildCacheKey(provider.Id, provider.Model, voice, responseFormat, speed, instructions, text);
+        var dialogueTurns = sourceKind == "dialogue" ? ParseDialogueTurns(text) : [];
+        var isDialogueSpeech = dialogueTurns.Count > 1;
+        var cacheVoice = isDialogueSpeech ? $"dialogue-v3:{settings.FemaleVoice}|{settings.MaleVoice}" : voice;
+        var storedVoice = isDialogueSpeech ? "dialogue" : voice;
+        var cacheKey = BuildCacheKey(provider.Id, provider.Model, cacheVoice, responseFormat, speed, instructions, text);
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         var existing = await TryGetCachedAudioAsync(connection, userId, cacheKey, cancellationToken);
@@ -68,9 +80,11 @@ public sealed class SpeechService
             return existing with { Cached = true };
         }
 
-        var bytes = await RequestSpeechAsync(provider, text, voice, responseFormat, speed, instructions, cancellationToken);
+        var bytes = dialogueTurns.Count > 1
+            ? await RequestDialogueSpeechAsync(provider, dialogueTurns, settings.MaleVoice, settings.FemaleVoice, responseFormat, speed, instructions, cancellationToken)
+            : await RequestSpeechAsync(provider, text, voice, responseFormat, speed, instructions, cancellationToken);
         var contentType = GetContentType(responseFormat);
-        var relativePath = await SaveAudioAsync(bytes, provider, voice, responseFormat, cancellationToken);
+        var relativePath = await SaveAudioAsync(bytes, provider, storedVoice, responseFormat, cancellationToken);
         var createdAt = DateTimeOffset.UtcNow;
 
         await using var command = new MySqlCommand(
@@ -88,7 +102,7 @@ public sealed class SpeechService
         command.Parameters.AddWithValue("@sourceKind", sourceKind);
         command.Parameters.AddWithValue("@providerId", provider.Id);
         command.Parameters.AddWithValue("@cacheKey", cacheKey);
-        command.Parameters.AddWithValue("@voice", voice);
+        command.Parameters.AddWithValue("@voice", storedVoice);
         command.Parameters.AddWithValue("@modelName", provider.Model);
         command.Parameters.AddWithValue("@responseFormat", responseFormat);
         command.Parameters.AddWithValue("@speed", speed);
@@ -103,7 +117,7 @@ public sealed class SpeechService
             sourceKind,
             articleId,
             provider.Id,
-            voice,
+            storedVoice,
             provider.Model,
             responseFormat,
             speed,
@@ -182,6 +196,48 @@ public sealed class SpeechService
                 StatusCodes.Status500InternalServerError,
                 $"Speech provider '{provider.DisplayName}' uses unsupported protocol '{provider.Protocol}'.")
         };
+    }
+
+    private async Task<byte[]> RequestDialogueSpeechAsync(
+        SpeechProviderDefinition provider,
+        IReadOnlyList<DialogueTurn> turns,
+        string maleVoice,
+        string femaleVoice,
+        string responseFormat,
+        double speed,
+        string instructions,
+        CancellationToken cancellationToken)
+    {
+        femaleVoice = ResolveDialogueVoice(provider, femaleVoice, "Female", maleVoice);
+        maleVoice = ResolveDialogueVoice(provider, maleVoice, "Male", femaleVoice);
+        var speakerVoices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var hasTwoNamedSpeakers = turns.Select(static turn => turn.Speaker)
+            .Where(static speaker => !string.IsNullOrWhiteSpace(speaker))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(2)
+            .Count() >= 2;
+        var nextVoiceIsFemale = true;
+        var parts = new List<byte[]>(turns.Count);
+
+        for (var index = 0; index < turns.Count; index++)
+        {
+            var turn = turns[index];
+            string voice;
+            if (!hasTwoNamedSpeakers)
+            {
+                voice = index % 2 == 0 ? femaleVoice : maleVoice;
+            }
+            else if (!speakerVoices.TryGetValue(turn.Speaker, out voice!))
+            {
+                voice = nextVoiceIsFemale ? femaleVoice : maleVoice;
+                nextVoiceIsFemale = !nextVoiceIsFemale;
+                speakerVoices[turn.Speaker] = voice;
+            }
+
+            parts.Add(await RequestSpeechAsync(provider, turn.Text, voice, responseFormat, speed, instructions, cancellationToken));
+        }
+
+        return CombineAudioParts(parts, responseFormat);
     }
 
     private async Task<byte[]> RequestMimoSpeechAsync(
@@ -447,6 +503,16 @@ public sealed class SpeechService
     {
         if (!string.IsNullOrWhiteSpace(text))
         {
+            if (string.Equals(sourceKind, "dialogue", StringComparison.OrdinalIgnoreCase))
+            {
+                return "dialogue";
+            }
+
+            if (string.Equals(sourceKind, "word", StringComparison.OrdinalIgnoreCase))
+            {
+                return "word";
+            }
+
             return "text";
         }
 
@@ -490,6 +556,218 @@ public sealed class SpeechService
     {
         var content = $"{providerId}\n{model}\n{voice}\n{format}\n{speed:F2}\n{instructions}\n{text}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant();
+    }
+
+    private static string ResolveDialogueVoice(
+        SpeechProviderDefinition provider,
+        string requestedVoice,
+        string gender,
+        string otherVoice)
+    {
+        if (!string.IsNullOrWhiteSpace(requestedVoice)
+            && !string.Equals(requestedVoice, otherVoice, StringComparison.OrdinalIgnoreCase))
+        {
+            return requestedVoice;
+        }
+
+        var genderVoice = provider.Voices.FirstOrDefault(voice =>
+            string.Equals(voice.Gender, gender, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(voice.Id, otherVoice, StringComparison.OrdinalIgnoreCase));
+        if (genderVoice is not null)
+        {
+            return genderVoice.Id;
+        }
+
+        var anyDifferentVoice = provider.Voices.FirstOrDefault(voice =>
+            !string.Equals(voice.Id, otherVoice, StringComparison.OrdinalIgnoreCase));
+        return anyDifferentVoice?.Id
+            ?? (string.IsNullOrWhiteSpace(requestedVoice) ? provider.DefaultVoice : requestedVoice);
+    }
+
+    private static List<DialogueTurn> ParseDialogueTurns(string text)
+    {
+        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+        var labelledTurns = ParseLabelledDialogueTurns(normalized);
+        if (labelledTurns.Count > 1)
+        {
+            return labelledTurns;
+        }
+
+        var turns = new List<DialogueTurn>();
+        var fallbackIndex = 0;
+        foreach (var rawLine in normalized.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            var match = DialogueLinePrefixRegex.Match(line);
+            if (match.Success)
+            {
+                var speaker = match.Groups["speaker"].Value.Trim().Trim('*');
+                var spokenText = match.Groups["text"].Value.Trim();
+                if (!string.IsNullOrWhiteSpace(speaker) && !string.IsNullOrWhiteSpace(spokenText))
+                {
+                    turns.Add(new DialogueTurn(speaker, spokenText));
+                    continue;
+                }
+            }
+
+            turns.Add(new DialogueTurn(fallbackIndex++ % 2 == 0 ? "Emma" : "Liam", line));
+        }
+
+        return turns;
+    }
+
+    private static List<DialogueTurn> ParseLabelledDialogueTurns(string text)
+    {
+        var matches = DialogueLabelRegex.Matches(text);
+        if (matches.Count == 0)
+        {
+            return [];
+        }
+
+        var turns = new List<DialogueTurn>();
+        for (var index = 0; index < matches.Count; index++)
+        {
+            var match = matches[index];
+            var speaker = match.Groups["speaker"].Value.Trim().Trim('*');
+            var textStart = match.Index + match.Length;
+            var textEnd = index + 1 < matches.Count ? matches[index + 1].Index : text.Length;
+            if (textEnd <= textStart)
+            {
+                continue;
+            }
+
+            var spokenText = text[textStart..textEnd].Trim();
+            if (!string.IsNullOrWhiteSpace(speaker) && !string.IsNullOrWhiteSpace(spokenText))
+            {
+                turns.Add(new DialogueTurn(speaker, spokenText));
+            }
+        }
+
+        return turns;
+    }
+
+    private static byte[] CombineAudioParts(IReadOnlyList<byte[]> parts, string responseFormat)
+    {
+        if (parts.Count == 0)
+        {
+            return [];
+        }
+
+        if (parts.Count == 1)
+        {
+            return parts[0];
+        }
+
+        if (string.Equals(responseFormat, "wav", StringComparison.OrdinalIgnoreCase))
+        {
+            return CombineWaveParts(parts);
+        }
+
+        using var output = new MemoryStream();
+        foreach (var part in parts)
+        {
+            output.Write(part, 0, part.Length);
+        }
+
+        return output.ToArray();
+    }
+
+    private static byte[] CombineWaveParts(IReadOnlyList<byte[]> parts)
+    {
+        var first = ParseWaveHeader(parts[0]);
+        var dataChunks = new List<byte[]>(parts.Count);
+        var totalDataLength = 0;
+
+        foreach (var part in parts)
+        {
+            var header = ParseWaveHeader(part);
+            if (header.FormatChunkLength != first.FormatChunkLength
+                || !part.AsSpan(header.FormatChunkOffset, header.FormatChunkLength)
+                    .SequenceEqual(parts[0].AsSpan(first.FormatChunkOffset, first.FormatChunkLength)))
+            {
+                throw new AppException(StatusCodes.Status502BadGateway, "Speech provider returned incompatible WAV fragments for dialogue audio.");
+            }
+
+            var data = part.AsSpan(header.DataOffset, header.DataLength).ToArray();
+            dataChunks.Add(data);
+            totalDataLength += data.Length;
+        }
+
+        using var output = new MemoryStream();
+        output.Write(Encoding.ASCII.GetBytes("RIFF"));
+        WriteInt32LittleEndian(output, 4 + (8 + first.FormatChunkLength) + 8 + totalDataLength);
+        output.Write(Encoding.ASCII.GetBytes("WAVE"));
+        output.Write(Encoding.ASCII.GetBytes("fmt "));
+        WriteInt32LittleEndian(output, first.FormatChunkLength);
+        output.Write(parts[0], first.FormatChunkOffset, first.FormatChunkLength);
+        output.Write(Encoding.ASCII.GetBytes("data"));
+        WriteInt32LittleEndian(output, totalDataLength);
+        foreach (var data in dataChunks)
+        {
+            output.Write(data, 0, data.Length);
+        }
+
+        return output.ToArray();
+    }
+
+    private static WaveHeader ParseWaveHeader(byte[] bytes)
+    {
+        if (bytes.Length < 44
+            || Encoding.ASCII.GetString(bytes, 0, 4) != "RIFF"
+            || Encoding.ASCII.GetString(bytes, 8, 4) != "WAVE")
+        {
+            throw new AppException(StatusCodes.Status502BadGateway, "Speech provider returned invalid WAV audio.");
+        }
+
+        var offset = 12;
+        int? formatOffset = null;
+        int? formatLength = null;
+        int? dataOffset = null;
+        int? dataLength = null;
+
+        while (offset + 8 <= bytes.Length)
+        {
+            var chunkId = Encoding.ASCII.GetString(bytes, offset, 4);
+            var chunkLength = BitConverter.ToInt32(bytes, offset + 4);
+            var chunkDataOffset = offset + 8;
+            if (chunkLength < 0 || chunkDataOffset + chunkLength > bytes.Length)
+            {
+                break;
+            }
+
+            if (chunkId == "fmt ")
+            {
+                formatOffset = chunkDataOffset;
+                formatLength = chunkLength;
+            }
+            else if (chunkId == "data")
+            {
+                dataOffset = chunkDataOffset;
+                dataLength = chunkLength;
+                break;
+            }
+
+            offset = chunkDataOffset + chunkLength + (chunkLength % 2);
+        }
+
+        if (!formatOffset.HasValue || !formatLength.HasValue || !dataOffset.HasValue || !dataLength.HasValue)
+        {
+            throw new AppException(StatusCodes.Status502BadGateway, "Speech provider returned WAV audio without fmt/data chunks.");
+        }
+
+        return new WaveHeader(formatOffset.Value, formatLength.Value, dataOffset.Value, dataLength.Value);
+    }
+
+    private static void WriteInt32LittleEndian(Stream stream, int value)
+    {
+        Span<byte> buffer = stackalloc byte[4];
+        BitConverter.TryWriteBytes(buffer, value);
+        stream.Write(buffer);
     }
 
     private static byte[] ExtractAudioBytes(string responseText)
@@ -652,4 +930,12 @@ public sealed class SpeechService
         var sanitized = builder.ToString().Trim('-');
         return string.IsNullOrWhiteSpace(sanitized) ? "default" : sanitized;
     }
+
+    private sealed record DialogueTurn(string Speaker, string Text);
+
+    private sealed record WaveHeader(
+        int FormatChunkOffset,
+        int FormatChunkLength,
+        int DataOffset,
+        int DataLength);
 }

@@ -99,6 +99,8 @@ public sealed class SpeechProviderCatalogService
         {
             defaultVoice = voices[0].Id;
         }
+        var maleVoice = ResolveGenderVoice(voices, options.MaleVoice, "Male") ?? defaultVoice;
+        var femaleVoice = ResolveGenderVoice(voices, options.FemaleVoice, "Female") ?? defaultVoice;
 
         var isAvailable =
             !string.IsNullOrWhiteSpace(baseUrl)
@@ -119,6 +121,8 @@ public sealed class SpeechProviderCatalogService
             endpointPath,
             model,
             defaultVoice,
+            maleVoice,
+            femaleVoice,
             responseFormat,
             Math.Clamp(options.Speed, 0.25, 4.0),
             options.Instructions?.Trim() ?? string.Empty,
@@ -143,16 +147,32 @@ public sealed class SpeechProviderCatalogService
                     continue;
                 }
 
-                results.Add(new SpeechVoiceDefinition(id, string.IsNullOrWhiteSpace(voice.Name) ? id : voice.Name.Trim()));
+                results.Add(new SpeechVoiceDefinition(
+                    id,
+                    string.IsNullOrWhiteSpace(voice.Name) ? id : voice.Name.Trim(),
+                    voice.Gender?.Trim() ?? string.Empty,
+                    voice.PreviewUrl?.Trim() ?? string.Empty));
             }
         }
 
         if (!string.IsNullOrWhiteSpace(defaultVoice) && seen.Add(defaultVoice))
         {
-            results.Insert(0, new SpeechVoiceDefinition(defaultVoice, defaultVoice));
+            results.Insert(0, new SpeechVoiceDefinition(defaultVoice, defaultVoice, string.Empty, string.Empty));
         }
 
         return results;
+    }
+
+    private static string? ResolveGenderVoice(IReadOnlyList<SpeechVoiceDefinition> voices, string? configuredVoice, string gender)
+    {
+        var voice = configuredVoice?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(voice)
+            && voices.Any(item => string.Equals(item.Id, voice, StringComparison.OrdinalIgnoreCase)))
+        {
+            return voice;
+        }
+
+        return voices.FirstOrDefault(item => string.Equals(item.Gender, gender, StringComparison.OrdinalIgnoreCase))?.Id;
     }
 
     private string GetConfiguredDefaultProviderId()
@@ -228,6 +248,8 @@ public sealed record SpeechProviderDefinition(
     string EndpointPath,
     string Model,
     string DefaultVoice,
+    string DefaultMaleVoice,
+    string DefaultFemaleVoice,
     string ResponseFormat,
     double Speed,
     string Instructions,
@@ -238,7 +260,9 @@ public sealed record SpeechProviderDefinition(
 
 public sealed record SpeechVoiceDefinition(
     string Id,
-    string Name);
+    string Name,
+    string Gender,
+    string PreviewUrl);
 
 public sealed record SpeechProviderSelection(
     SpeechProviderDefinition Provider,

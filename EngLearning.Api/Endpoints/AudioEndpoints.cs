@@ -34,14 +34,14 @@ public static class AudioEndpoints
         })
         .WithSummary("Save current user's speech provider and voice settings");
 
-        group.MapPost("/speech", async (HttpContext httpContext, GenerateSpeechRequest request, SpeechService service, CancellationToken cancellationToken) =>
+        group.MapPost("/speech", async (HttpContext httpContext, GenerateSpeechRequest request, GenerationJobService service, CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
             {
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.GenerateSpeechAsync(user.Id, request, cancellationToken));
+            return Results.Ok(await service.GenerateSpeechLoggedAsync(user.Id, request, cancellationToken));
         })
         .WithSummary("Generate speech audio for article content, translation, or custom text");
 

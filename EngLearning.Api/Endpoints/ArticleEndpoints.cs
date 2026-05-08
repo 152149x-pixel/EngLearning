@@ -34,14 +34,14 @@ public static class ArticleEndpoints
         })
         .WithSummary("Get article details with translation and sentence analysis");
 
-        group.MapPost("/generate", async (HttpContext httpContext, GenerateArticleRequest request, ArticleService service, CancellationToken cancellationToken) =>
+        group.MapPost("/generate", async (HttpContext httpContext, GenerateArticleRequest request, GenerationJobService service, CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
             {
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.PreviewGenerateAsync(user.Id, request, cancellationToken));
+            return Results.Ok(await service.GenerateArticlePreviewLoggedAsync(user.Id, request, cancellationToken));
         })
         .WithSummary("Preview a short article, dialogue, or both from previously drawn words without saving");
 

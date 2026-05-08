@@ -46,14 +46,14 @@ public static class WordLibraryEndpoints
         })
         .WithSummary("Draw new words from a library");
 
-        libraries.MapPost("/{libraryId:long}/ai-select", async (HttpContext httpContext, long libraryId, AiSelectWordsRequest request, WordLibraryService service, CancellationToken cancellationToken) =>
+        libraries.MapPost("/{libraryId:long}/ai-select", async (HttpContext httpContext, long libraryId, AiSelectWordsRequest request, GenerationJobService service, CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
             {
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.PreviewAiSelectWordsAsync(user.Id, libraryId, request, cancellationToken));
+            return Results.Ok(await service.PreviewAiSelectWordsLoggedAsync(user.Id, libraryId, request, cancellationToken));
         })
         .WithSummary("Preview AI-selected words with generated example sentences without saving");
 

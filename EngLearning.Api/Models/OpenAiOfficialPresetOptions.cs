@@ -20,6 +20,8 @@ public sealed class OpenAiOfficialPresetOptions
 
     public bool UseJsonResponseFormat { get; set; } = false;
 
+    public int TimeoutSeconds { get; set; } = 90;
+
     public List<OpenAiProviderOptions> Providers { get; set; } = [];
 
     public OpenAiOptions ToOpenAiOptions()
@@ -33,7 +35,8 @@ public sealed class OpenAiOfficialPresetOptions
             EndpointPath = EndpointPath,
             MaxTokens = MaxTokens,
             Temperature = Temperature,
-            UseJsonResponseFormat = UseJsonResponseFormat
+            UseJsonResponseFormat = UseJsonResponseFormat,
+            TimeoutSeconds = TimeoutSeconds
         };
     }
 }

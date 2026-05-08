@@ -52,6 +52,11 @@ const router = createRouter({
           component: () => import('../views/Writing.vue'),
         },
         {
+          path: 'generation-logs',
+          name: 'GenerationLogs',
+          component: () => import('../views/GenerationLogs.vue'),
+        },
+        {
           path: 'settings',
           name: 'Settings',
           component: () => import('../views/AiSettings.vue'),

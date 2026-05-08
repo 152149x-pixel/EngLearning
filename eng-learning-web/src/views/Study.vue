@@ -142,6 +142,15 @@
                 <input type="text" v-model="genForm.topic" :placeholder="$t('library.topic')" class="modal-input">
               </div>
               <div class="form-group">
+                <label>篇幅</label>
+                <select v-model="genForm.length" class="modal-input">
+                  <option value="short">短篇</option>
+                  <option value="medium">中篇</option>
+                  <option value="long">长篇</option>
+                  <option value="extra_long">超长篇</option>
+                </select>
+              </div>
+              <div class="form-group">
                 <label>{{ $t('study.mode') }}</label>
                 <select v-model="genForm.outputMode" class="modal-input">
                   <option value="both">{{ $t('study.both') }}</option>
@@ -337,6 +346,7 @@ const genForm = reactive({
   difficultyLevel: 2,
   genre: 'daily conversation',
   topic: '',
+  length: 'medium',
   outputMode: 'both'
 });
 
@@ -497,6 +507,7 @@ const saveArticlePreview = async () => {
       genre: currentArticle.value.genre,
       level: currentArticle.value.level,
       difficultyLevel: currentArticle.value.difficultyLevel,
+      length: currentArticle.value.length,
       article: currentArticle.value.article,
       dialogue: currentArticle.value.dialogue,
       words: currentArticle.value.words,

@@ -30,6 +30,7 @@ public sealed class OpenAiArticleService
         string? topic,
         string? level,
         int? paragraphs,
+        string? length,
         string? outputMode,
         string? genre,
         int? difficultyLevel,
@@ -39,7 +40,9 @@ public sealed class OpenAiArticleService
 
         var normalizedOutputMode = StudyGenerationOptions.NormalizeOutputMode(outputMode);
         var normalizedDifficulty = StudyGenerationOptions.NormalizeDifficultyLevel(difficultyLevel);
-        var prompt = BuildArticlePrompt(words, topic, level, paragraphs, normalizedOutputMode, genre, normalizedDifficulty);
+        var normalizedLength = StudyGenerationOptions.NormalizeArticleLength(length);
+        options = ResolveArticleTokenBudget(options, normalizedLength, words.Count);
+        var prompt = BuildArticlePrompt(words, topic, level, paragraphs, normalizedLength, normalizedOutputMode, genre, normalizedDifficulty);
         var (openAiResponseId, outputText) = await RequestTextAsync(
             options,
             BuildArticleSystemPrompt(),
@@ -281,6 +284,7 @@ public sealed class OpenAiArticleService
         string? topic,
         string? level,
         int? paragraphs,
+        string length,
         string outputMode,
         string? genre,
         int difficultyLevel)
@@ -292,9 +296,11 @@ public sealed class OpenAiArticleService
         builder.AppendLine($"Genre: {NormalizeFreeText(genre, PreferredGenreFallback)}");
         builder.AppendLine($"Difficulty label: {StudyGenerationOptions.ResolveLevelName(level, difficultyLevel)}");
         builder.AppendLine($"Difficulty description: {StudyGenerationOptions.GetDifficultyDescription(difficultyLevel)}");
-        builder.AppendLine($"Length target: about {StudyGenerationOptions.NormalizeParagraphs(paragraphs)} paragraphs for article, or similar length in dialogue turns.");
+        builder.AppendLine($"Length option: {StudyGenerationOptions.NormalizeArticleLength(length)}");
+        builder.AppendLine($"Length description: {StudyGenerationOptions.GetArticleLengthDescription(length, outputMode)}");
+        builder.AppendLine($"Structural target: about {StudyGenerationOptions.ResolveParagraphTarget(paragraphs, length, outputMode)} {(outputMode == StudyGenerationOptions.Dialogue ? "dialogue turns" : "paragraphs")} for each requested content block.");
         builder.AppendLine("Rules:");
-        builder.AppendLine("1. Use every listed English word naturally at least once.");
+        builder.AppendLine("1. Use every listed English word or phrase naturally at least once in every requested content block.");
         builder.AppendLine("2. Return JSON only.");
         builder.AppendLine("3. JSON root fields must be: title, article, dialogue.");
         builder.AppendLine("4. article and dialogue must each be either null or an object with content, translation, sentenceAnalyses.");
@@ -310,7 +316,14 @@ public sealed class OpenAiArticleService
         builder.AppendLine("14. Keep the material coherent, natural, and useful for study.");
         builder.AppendLine("15. Prefer realistic and educational themes such as social issues, public life, biographies, science, technology, culture, or other fact-based topics.");
         builder.AppendLine("16. If real people or events are mentioned, keep facts broad and commonly known. Do not invent precise statistics, quotes, dates, or unverifiable claims.");
-        builder.AppendLine("Words:");
+        builder.AppendLine("17. Do not omit any selected item. Preserve multi-word phrases exactly as written when using them.");
+        if (outputMode is StudyGenerationOptions.Dialogue or StudyGenerationOptions.Both)
+        {
+            builder.AppendLine("18. Dialogue content must be a real two-person conversation between one randomly chosen common female English name and one randomly chosen common male English name.");
+            builder.AppendLine("19. Every dialogue turn must be on its own line and must start with the chosen speaker name followed by a colon, for example `Ava: ...` and `Noah: ...`. The first turn must be the female speaker, then alternate speakers naturally.");
+            builder.AppendLine("20. Do not use narration, stage directions, bullet points, or one-person monologues. Dialogue translation must keep the same speaker-name line labels and translate each turn into Simplified Chinese.");
+        }
+        builder.AppendLine("Selected words or phrases that must appear:");
 
         foreach (var word in words)
         {
@@ -403,9 +416,11 @@ public sealed class OpenAiArticleService
         }
         else
         {
-            builder.AppendLine("10. passage must be a coherent reading passage suitable for comprehension questions.");
-            builder.AppendLine("11. Include question types such as detail, main_idea, inference, vocabulary, or structure when appropriate.");
-            builder.AppendLine("12. questionType should describe the question skill.");
+            builder.AppendLine("10. passage must read like a complete English article, not isolated sentences or notes.");
+            builder.AppendLine("11. Use 4 to 6 connected paragraphs with a clear introduction, development, and conclusion.");
+            builder.AppendLine("12. Include enough detail for comprehension questions while keeping the topic coherent.");
+            builder.AppendLine("13. Include question types such as detail, main_idea, inference, vocabulary, or structure when appropriate.");
+            builder.AppendLine("14. questionType should describe the question skill.");
         }
 
         return builder.ToString();
@@ -462,8 +477,9 @@ public sealed class OpenAiArticleService
         builder.AppendLine("7. Prefer realistic and educational topics. Avoid fabricated precise statistics, fake quotes, or unverifiable claims.");
         if (contentType == StudyGenerationOptions.Dialogue)
         {
-            builder.AppendLine("8. For dialogue, write speaker names followed by short turns, for example: Emma: ...");
-            builder.AppendLine("9. Keep the conversation coherent and suitable for listening comprehension.");
+            builder.AppendLine("8. For dialogue, write a real two-person conversation between one randomly chosen common female English name and one randomly chosen common male English name.");
+            builder.AppendLine("9. Every turn must be on its own line and must start with the chosen speaker name followed by a colon, for example `Ava: ...` and `Noah: ...`. The first turn must be the female speaker, then alternate speakers naturally.");
+            builder.AppendLine("10. Do not use narration, stage directions, bullet points, or one-person monologues. Keep the conversation coherent and suitable for listening comprehension.");
         }
         else
         {
@@ -473,17 +489,17 @@ public sealed class OpenAiArticleService
 
         if (generateQuestions)
         {
-            builder.AppendLine("10. questions must contain exactly the requested number of multiple-choice listening comprehension questions.");
-            builder.AppendLine("11. Each question must contain: orderIndex, questionType, prompt, options, correctIndex, explanation.");
-            builder.AppendLine("12. options must be an array of exactly 4 strings.");
-            builder.AppendLine("13. correctIndex must be zero-based.");
-            builder.AppendLine("14. explanation must explain the answer in Simplified Chinese.");
-            builder.AppendLine("15. Question types may include gist, detail, inference, speaker_attitude, sequence, or vocabulary.");
-            builder.AppendLine("16. Questions should test what a learner can understand from listening, not from seeing the transcript.");
+            builder.AppendLine("11. questions must contain exactly the requested number of multiple-choice listening comprehension questions.");
+            builder.AppendLine("12. Each question must contain: orderIndex, questionType, prompt, options, correctIndex, explanation.");
+            builder.AppendLine("13. options must be an array of exactly 4 strings.");
+            builder.AppendLine("14. correctIndex must be zero-based.");
+            builder.AppendLine("15. explanation must explain the answer in Simplified Chinese.");
+            builder.AppendLine("16. Question types may include gist, detail, inference, speaker_attitude, sequence, or vocabulary.");
+            builder.AppendLine("17. Questions should test what a learner can understand from listening, not from seeing the transcript.");
         }
         else
         {
-            builder.AppendLine("10. Set questions to an empty array.");
+            builder.AppendLine("11. Set questions to an empty array.");
         }
 
         return builder.ToString();
@@ -606,9 +622,48 @@ public sealed class OpenAiArticleService
     {
         var useJsonResponseFormat = useJsonResponseFormatOverride ?? options.UseJsonResponseFormat;
         var normalizedFormat = NormalizeFormat(options.ApiFormat);
-        return normalizedFormat == "responses"
-            ? await CallResponsesApiAsync(options, systemPrompt, prompt, useJsonResponseFormat, cancellationToken)
-            : await CallChatCompletionsAsync(options, systemPrompt, prompt, useJsonResponseFormat, cancellationToken);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var timeoutSeconds = Math.Clamp(options.TimeoutSeconds, 5, 600);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+        try
+        {
+            return normalizedFormat == "responses"
+                ? await CallResponsesApiAsync(options, systemPrompt, prompt, useJsonResponseFormat, timeoutCts.Token)
+                : await CallChatCompletionsAsync(options, systemPrompt, prompt, useJsonResponseFormat, timeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new AppException(StatusCodes.Status504GatewayTimeout, $"AI provider request timed out after {timeoutSeconds} seconds.");
+        }
+    }
+
+    private static OpenAiOptions ResolveArticleTokenBudget(OpenAiOptions options, string length, int termCount)
+    {
+        var minimum = StudyGenerationOptions.NormalizeArticleLength(length) switch
+        {
+            StudyGenerationOptions.Short => 1800,
+            StudyGenerationOptions.Long => 6000,
+            StudyGenerationOptions.ExtraLong => 18000,
+            _ => 3500
+        };
+        if (termCount >= 80)
+        {
+            minimum = Math.Max(minimum, 16000);
+        }
+        else if (termCount >= 50)
+        {
+            minimum = Math.Max(minimum, 12000);
+        }
+
+        if (options.MaxTokens >= minimum)
+        {
+            return options;
+        }
+
+        var copy = options.Clone();
+        copy.MaxTokens = minimum;
+        return copy;
     }
 
     private async Task<(string? ResponseId, string OutputText)> CallResponsesApiAsync(
@@ -623,7 +678,7 @@ public sealed class OpenAiArticleService
             ["model"] = options.Model,
             ["instructions"] = systemPrompt,
             ["input"] = prompt,
-            ["max_output_tokens"] = Math.Clamp(options.MaxTokens, 200, 4000),
+            ["max_output_tokens"] = Math.Clamp(options.MaxTokens, 200, 24000),
             ["stream"] = false
         };
         if (useJsonResponseFormat)
@@ -659,7 +714,7 @@ public sealed class OpenAiArticleService
                 new { role = "user", content = prompt }
             },
             ["temperature"] = options.Temperature,
-            ["max_tokens"] = Math.Clamp(options.MaxTokens, 200, 4000),
+            ["max_tokens"] = Math.Clamp(options.MaxTokens, 200, 24000),
             ["stream"] = false
         };
         if (useJsonResponseFormat)

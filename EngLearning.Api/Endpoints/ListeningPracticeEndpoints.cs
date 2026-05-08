@@ -15,7 +15,7 @@ public static class ListeningPracticeEndpoints
         group.MapPost("/generate", async (
             HttpContext httpContext,
             GenerateListeningPracticeRequest request,
-            ListeningPracticeService service,
+            GenerationJobService service,
             CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
@@ -23,7 +23,7 @@ public static class ListeningPracticeEndpoints
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.GenerateAsync(user.Id, request, cancellationToken));
+            return Results.Ok(await service.GenerateListeningPracticeLoggedAsync(user.Id, request, cancellationToken));
         })
         .WithSummary("Generate listening material, speech audio, and optional questions");
 

@@ -24,6 +24,10 @@ public sealed class SpeechProviderOptions
 
     public string Voice { get; set; } = string.Empty;
 
+    public string MaleVoice { get; set; } = string.Empty;
+
+    public string FemaleVoice { get; set; } = string.Empty;
+
     public string ResponseFormat { get; set; } = "wav";
 
     public double Speed { get; set; } = 1.0;
@@ -42,4 +46,8 @@ public sealed class SpeechVoiceOptions
     public string Id { get; set; } = string.Empty;
 
     public string Name { get; set; } = string.Empty;
+
+    public string Gender { get; set; } = string.Empty;
+
+    public string PreviewUrl { get; set; } = string.Empty;
 }

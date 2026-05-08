@@ -32,6 +32,10 @@
           <PenLine :size="20" />
           <span>作文练习</span>
         </router-link>
+        <router-link to="/generation-logs" class="nav-item">
+          <ClipboardList :size="20" />
+          <span>生成日志</span>
+        </router-link>
         <router-link to="/settings" class="nav-item">
           <SlidersHorizontal :size="20" />
           <span>{{ $t('common.settings') }}</span>
@@ -97,6 +101,10 @@
         <PenLine :size="24" />
         <span>Write</span>
       </router-link>
+      <router-link to="/generation-logs" class="bottom-nav-item">
+        <ClipboardList :size="24" />
+        <span>Logs</span>
+      </router-link>
       <router-link to="/settings" class="bottom-nav-item">
         <SlidersHorizontal :size="24" />
         <span>Settings</span>
@@ -114,7 +122,8 @@ import {
   LayoutDashboard, 
   Library, 
   BookOpen, 
-  ClipboardCheck, 
+  ClipboardCheck,
+  ClipboardList,
   Headphones,
   PenLine,
   LogOut,

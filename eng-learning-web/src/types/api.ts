@@ -1,4 +1,5 @@
 export type OutputMode = 'article' | 'dialogue' | 'both'
+export type ArticleLength = 'short' | 'medium' | 'long' | 'extra_long'
 
 export interface UserProfile {
   id: number
@@ -77,6 +78,7 @@ export interface ArticleSummary {
   topic?: string | null
   level: string
   difficultyLevel: number
+  length: ArticleLength
   outputMode: OutputMode
   genre?: string | null
   createdAt: string
@@ -90,6 +92,7 @@ export interface ArticleDetail {
   genre?: string | null
   level: string
   difficultyLevel: number
+  length: ArticleLength
   article?: GeneratedContent | null
   dialogue?: GeneratedContent | null
   openAiResponseId?: string | null
@@ -105,6 +108,7 @@ export interface GenerateArticleResponse {
   genre?: string | null
   level: string
   difficultyLevel: number
+  length: ArticleLength
   article?: GeneratedContent | null
   dialogue?: GeneratedContent | null
   words: DrawnWord[]
@@ -241,6 +245,8 @@ export interface WritingPractice {
 export interface SpeechVoiceOption {
   id: string
   name: string
+  gender: string
+  previewUrl: string
 }
 
 export interface SpeechProviderOption {
@@ -251,12 +257,18 @@ export interface SpeechProviderOption {
   model: string
   responseFormat: string
   defaultVoice: string
+  defaultMaleVoice: string
+  defaultFemaleVoice: string
+  defaultSpeed: number
   voices: SpeechVoiceOption[]
 }
 
 export interface UserSpeechSettings {
   providerId: string
   voice: string
+  maleVoice: string
+  femaleVoice: string
+  speed: number
   updatedAt?: string | null
 }
 
@@ -265,8 +277,11 @@ export interface EffectiveSpeechSettings {
   providerId: string
   providerName: string
   voice: string
+  maleVoice: string
+  femaleVoice: string
   model: string
   responseFormat: string
+  speed: number
 }
 
 export interface SpeechSettingsCatalogResponse {
@@ -278,6 +293,9 @@ export interface SpeechSettingsCatalogResponse {
 export interface SaveUserSpeechSettingsRequest {
   providerId: string
   voice?: string | null
+  maleVoice?: string | null
+  femaleVoice?: string | null
+  speed?: number | null
 }
 
 export interface AiSettingsPreset {
@@ -293,6 +311,7 @@ export interface AiSettingsPreset {
   maxTokens: number
   temperature: number
   useJsonResponseFormat: boolean
+  timeoutSeconds: number
 }
 
 export interface UserAiSettings {
@@ -305,6 +324,7 @@ export interface UserAiSettings {
   maxTokens: number
   temperature: number
   useJsonResponseFormat: boolean
+  timeoutSeconds: number
   updatedAt?: string | null
   selectedProviderId?: string | null
   providers: UserAiProvider[]
@@ -322,6 +342,7 @@ export interface UserAiProvider {
   maxTokens: number
   temperature: number
   useJsonResponseFormat: boolean
+  timeoutSeconds: number
 }
 
 export interface EffectiveAiSettings {
@@ -336,12 +357,32 @@ export interface EffectiveAiSettings {
   maxTokens: number
   temperature: number
   useJsonResponseFormat: boolean
+  timeoutSeconds: number
 }
 
 export interface AiSettingsCatalogResponse {
   userSettings: UserAiSettings
   effectiveSettings: EffectiveAiSettings
   presets: AiSettingsPreset[]
+}
+
+export interface TestAiModelRequest {
+  source: string
+}
+
+export interface TestAiModelResponse {
+  source: string
+  sourceName: string
+  success: boolean
+  baseUrl: string
+  model: string
+  apiFormat: string
+  endpointPath: string
+  timeoutSeconds: number
+  elapsedMilliseconds: number
+  responseId?: string | null
+  output?: string | null
+  error?: string | null
 }
 
 export interface SaveUserAiSettingsRequest {
@@ -353,6 +394,7 @@ export interface SaveUserAiSettingsRequest {
   maxTokens: number
   temperature: number
   useJsonResponseFormat: boolean
+  timeoutSeconds: number
   clearApiKey: boolean
   selectedProviderId?: string | null
   providers?: SaveUserAiProviderRequest[]
@@ -369,7 +411,45 @@ export interface SaveUserAiProviderRequest {
   maxTokens?: number | null
   temperature?: number | null
   useJsonResponseFormat?: boolean | null
+  timeoutSeconds?: number | null
   clearApiKey: boolean
+}
+
+export type GenerationJobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+
+export type GenerationJobType =
+  | 'article_preview'
+  | 'ai_practice'
+  | 'listening_practice'
+  | 'writing_practice'
+  | 'speech_audio'
+  | 'word_ai_select'
+
+export interface GenerationJobSummary {
+  jobId: number
+  jobType: GenerationJobType | string
+  status: GenerationJobStatus | string
+  title?: string | null
+  resultResourceType?: string | null
+  resultResourceId?: number | null
+  errorMessage?: string | null
+  createdAt: string
+  startedAt?: string | null
+  completedAt?: string | null
+  durationMs?: number | null
+}
+
+export interface GenerationJobDetail extends GenerationJobSummary {
+  requestPayload?: unknown
+  resultPayload?: unknown
+}
+
+export interface GenerationJobAccepted {
+  jobId: number
+  jobType: GenerationJobType | string
+  status: GenerationJobStatus | string
+  title?: string | null
+  createdAt: string
 }
 
 export interface DailyStudyRecord {

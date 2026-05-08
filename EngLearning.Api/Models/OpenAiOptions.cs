@@ -20,6 +20,8 @@ public class OpenAiOptions
 
     public bool UseJsonResponseFormat { get; set; } = false;
 
+    public int TimeoutSeconds { get; set; } = 90;
+
     public OpenAiOptions Clone()
     {
         return new OpenAiOptions
@@ -31,7 +33,8 @@ public class OpenAiOptions
             EndpointPath = EndpointPath,
             MaxTokens = MaxTokens,
             Temperature = Temperature,
-            UseJsonResponseFormat = UseJsonResponseFormat
+            UseJsonResponseFormat = UseJsonResponseFormat,
+            TimeoutSeconds = TimeoutSeconds
         };
     }
 }
@@ -41,4 +44,9 @@ public sealed class OpenAiProviderOptions : OpenAiOptions
     public string Id { get; set; } = string.Empty;
 
     public string Name { get; set; } = string.Empty;
+}
+
+public sealed class CurrentAffairsSearchOpenAiOptions : OpenAiOptions
+{
+    public new const string SectionName = "CurrentAffairsSearchOpenAI";
 }

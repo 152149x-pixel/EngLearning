@@ -12,14 +12,14 @@ public static class PracticeEndpoints
             .WithTags("Practices")
             .WithMetadata(new RequireBearerAuthAttribute());
 
-        group.MapPost("/generate", async (HttpContext httpContext, GenerateAiPracticeRequest request, AiPracticeService service, CancellationToken cancellationToken) =>
+        group.MapPost("/generate", async (HttpContext httpContext, GenerateAiPracticeRequest request, GenerationJobService service, CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
             {
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.GenerateAsync(user.Id, request, cancellationToken));
+            return Results.Ok(await service.GenerateAiPracticeLoggedAsync(user.Id, request, cancellationToken));
         })
         .WithSummary("Generate an AI reading comprehension or cloze practice");
 
@@ -55,6 +55,50 @@ public static class PracticeEndpoints
             return Results.Ok(await service.SubmitAsync(user.Id, practiceId, request, cancellationToken));
         })
         .WithSummary("Submit a practice, score it, and return explanations");
+
+        group.MapGet("/current-affairs/today", async (HttpContext httpContext, CurrentAffairsReadingService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out _))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.GetTodayAsync(cancellationToken));
+        })
+        .WithSummary("Get today's auto-generated current-affairs reading practice");
+
+        group.MapGet("/current-affairs/today/list", async (HttpContext httpContext, CurrentAffairsReadingService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out _))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.GetTodayListAsync(cancellationToken));
+        })
+        .WithSummary("Get today's auto-generated current-affairs reading practices");
+
+        group.MapPost("/current-affairs/today/submit", async (HttpContext httpContext, SubmitCurrentAffairsReadingRequest request, CurrentAffairsReadingService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out _))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.SubmitTodayAsync(request, cancellationToken));
+        })
+        .WithSummary("Score today's current-affairs reading practice");
+
+        group.MapPost("/current-affairs/{readingId:long}/submit", async (HttpContext httpContext, long readingId, SubmitCurrentAffairsReadingRequest request, CurrentAffairsReadingService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out _))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.SubmitAsync(readingId, request, cancellationToken));
+        })
+        .WithSummary("Score a selected current-affairs reading practice");
 
         return endpoints;
     }

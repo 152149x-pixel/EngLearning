@@ -34,6 +34,17 @@ public static class AiSettingsEndpoints
         })
         .WithSummary("Save current user's OpenAI-compatible AI settings");
 
+        group.MapPost("/test", async (HttpContext httpContext, TestAiModelRequest request, AiModelTestService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.TestAsync(user.Id, request, cancellationToken));
+        })
+        .WithSummary("Test official or personal AI settings with a short article generation request");
+
         return endpoints;
     }
 }
