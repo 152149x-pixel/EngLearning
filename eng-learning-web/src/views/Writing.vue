@@ -162,7 +162,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import api from '../api/client';
-import type { WritingPractice, WritingPracticeSummary } from '../types/api';
+import { waitForGenerationJob } from '../composables/useGenerationJob';
+import type { GenerationJobAccepted, WritingPractice, WritingPracticeSummary } from '../types/api';
 import { ArrowLeft, CheckCircle2, LoaderCircle, PenLine, Sparkles } from 'lucide-vue-next';
 
 const viewMode = ref<'list' | 'empty' | 'generate' | 'workspace'>('list');
@@ -210,7 +211,8 @@ const generatePractice = async () => {
       difficultyLevel: form.difficultyLevel,
       wordCount: form.wordCount,
     };
-    const data = await api.post<WritingPractice>('/api/writing-practices/generate', payload);
+    const accepted = await api.post<GenerationJobAccepted>('/api/generation-jobs/writing-practice', payload);
+    const data = await waitForGenerationJob<WritingPractice>(accepted);
     currentPractice.value = data;
     essay.value = data.userEssay || '';
     practices.value = [toSummary(data), ...practices.value.filter((item) => item.writingId !== data.writingId)];

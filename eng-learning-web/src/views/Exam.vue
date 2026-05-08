@@ -35,6 +35,15 @@
           <ChevronRight class="arrow" :size="20" />
         </div>
 
+        <div class="module-card current-affairs" @click="enterCurrentAffairs">
+          <div class="module-icon"><Newspaper :size="48" /></div>
+          <div class="module-info">
+            <h3>时事阅读</h3>
+            <p>阅读今日新闻材料并完成理解题</p>
+          </div>
+          <ChevronRight class="arrow" :size="20" />
+        </div>
+
         <router-link to="/writing" class="module-card writing">
           <div class="module-icon"><Pencil :size="48" /></div>
           <div class="module-info">
@@ -62,6 +71,50 @@
             <span class="score" v-if="item.status === 'submitted'">{{ item.score }}分</span>
             <span class="status-pending" v-else>未提交</span>
             <span class="date">{{ formatDate(item.createdAt) }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="viewMode === 'currentAffairsList'" class="list-view fade-in">
+      <header class="page-header">
+        <div class="header-left">
+          <button @click="viewMode = 'dashboard'" class="icon-btn">
+            <ArrowLeft :size="20" />
+          </button>
+          <div>
+            <h1>时事阅读</h1>
+            <p>今日自动生成的英文新闻阅读练习。</p>
+          </div>
+        </div>
+        <button class="btn primary" :disabled="loading" @click="fetchCurrentAffairs">
+          <Newspaper :size="18" />
+          <span>刷新今日材料</span>
+        </button>
+      </header>
+
+      <div v-if="loading" class="loading-state">
+        <LoaderCircle class="spin" :size="40" />
+        <p>正在加载...</p>
+      </div>
+
+      <div v-else-if="currentAffairsList.length === 0" class="empty-state">
+        <Newspaper :size="64" />
+        <h2>今日暂无时事阅读</h2>
+        <p>后端定时任务生成后会显示在这里。</p>
+      </div>
+
+      <div v-else class="practice-grid">
+        <div v-for="reading in currentAffairsList" :key="reading.id" class="practice-card" @click="openCurrentAffairs(reading)">
+          <div class="card-meta">
+            <span class="badge">{{ formatLevel(reading.difficultyLevel) }}</span>
+            <span class="date">{{ formatDate(reading.generatedAt) }}</span>
+          </div>
+          <h3>{{ reading.title }}</h3>
+          <p class="topic">{{ reading.topic }} · {{ reading.genre }}</p>
+          <div class="card-footer">
+            <span>{{ reading.questions.length }} 题</span>
+            <span class="pending">{{ reading.day }}</span>
           </div>
         </div>
       </div>
@@ -259,22 +312,119 @@
         </aside>
       </div>
     </div>
+
+    <div v-else-if="viewMode === 'currentAffairs' && currentAffairs" class="player-view fade-in">
+      <div class="player-layout">
+        <div class="passage-pane">
+          <header class="pane-header">
+            <button @click="viewMode = 'currentAffairsList'" class="icon-btn">
+              <ArrowLeft :size="20" />
+            </button>
+            <div class="title-area">
+              <h2>{{ currentAffairs.title }}</h2>
+              <span class="badge">时事阅读 · {{ formatLevel(currentAffairs.difficultyLevel) }}</span>
+            </div>
+          </header>
+
+          <div class="passage-content">
+            <div class="headlines-box">
+              <strong>参考新闻</strong>
+              <ul>
+                <li v-for="headline in currentAffairs.headlines" :key="headline">{{ headline }}</li>
+              </ul>
+            </div>
+            <div class="text-body">
+              <p v-for="(p, i) in currentAffairsParagraphs" :key="i">{{ p }}</p>
+            </div>
+            <div class="translation-area">
+              <button class="text-btn" @click="showTranslation = !showTranslation">
+                {{ showTranslation ? '隐藏翻译' : '显示翻译' }}
+              </button>
+              <div v-if="showTranslation" class="translation-content fade-in">
+                <p v-for="(p, i) in currentAffairsTranslationParagraphs" :key="i">{{ p }}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="questions-pane">
+          <div class="pane-header">
+            <h3>时事题目</h3>
+            <span class="progress">{{ answeredCount }} / {{ currentAffairs.questions.length }}</span>
+          </div>
+
+          <div class="questions-scroll">
+            <div v-for="q in currentAffairs.questions" :key="q.id" class="question-item">
+              <p class="question-prompt">
+                <span class="q-num">{{ q.orderIndex }}.</span>
+                {{ q.prompt }}
+              </p>
+              <div class="options-grid">
+                <button
+                  v-for="opt in q.options"
+                  :key="opt.index"
+                  class="option-btn"
+                  :class="getCurrentAffairsOptionClass(q.id, opt.index)"
+                  :disabled="Boolean(currentAffairsResult)"
+                  @click="selectAnswer(q.id, opt.index)"
+                >
+                  <span class="opt-idx">{{ String.fromCharCode(65 + opt.index) }}</span>
+                  <span class="opt-text">{{ opt.text }}</span>
+                </button>
+              </div>
+              <div v-if="getCurrentAffairsResult(q.id)" class="explanation-box fade-in">
+                <div class="correct-answer">正确答案: <strong>{{ getCurrentAffairsResult(q.id)?.correctAnswer }}</strong></div>
+                <p class="explanation">{{ getCurrentAffairsResult(q.id)?.explanation }}</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="pane-footer">
+            <div v-if="currentAffairsResult" class="score-summary">
+              <div class="score-circle">
+                <span class="num">{{ currentAffairsResult.score }}</span>
+                <span class="label">分</span>
+              </div>
+              <div class="details">
+                <p>答对 <strong>{{ currentAffairsResult.correctCount }}</strong> / {{ currentAffairsResult.questionCount }} 题</p>
+              </div>
+            </div>
+            <button
+              v-else
+              class="btn primary full-btn"
+              :disabled="submitting || answeredCount < currentAffairs.questions.length"
+              @click="submitCurrentAffairs"
+            >
+              <LoaderCircle v-if="submitting" class="spin" :size="18" />
+              <CheckCircle2 v-else :size="18" />
+              <span>提交答案</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed } from 'vue';
 import api from '../api/client';
+import { waitForGenerationJob } from '../composables/useGenerationJob';
 import type { 
   AiPractice, 
   AiPracticeSummary, 
-  AiPracticeQuestionResult 
+  AiPracticeQuestionResult,
+  CurrentAffairsQuestionResult,
+  CurrentAffairsReading,
+  CurrentAffairsSubmitResult,
+  GenerationJobAccepted,
 } from '../types/api';
 import { 
   Headphones, 
   BookOpen, 
   PenLine, 
   Pencil, 
+  Newspaper,
   ChevronRight, 
   ArrowLeft, 
   Sparkles,
@@ -283,13 +433,16 @@ import {
 } from 'lucide-vue-next';
 
 // View States
-const viewMode = ref<'dashboard' | 'list' | 'generate' | 'player'>('dashboard');
+const viewMode = ref<'dashboard' | 'list' | 'generate' | 'player' | 'currentAffairsList' | 'currentAffairs'>('dashboard');
 const activeType = ref<'reading' | 'cloze' | null>(null);
 
 // Data States
 const practices = ref<AiPracticeSummary[]>([]);
 const recentPractices = ref<AiPracticeSummary[]>([]);
 const currentPractice = ref<AiPractice | null>(null);
+const currentAffairsList = ref<CurrentAffairsReading[]>([]);
+const currentAffairs = ref<CurrentAffairsReading | null>(null);
+const currentAffairsResult = ref<CurrentAffairsSubmitResult | null>(null);
 const answers = reactive<Record<number, number>>({});
 
 // UI States
@@ -308,6 +461,8 @@ const genForm = reactive({
 // Computed
 const passageParagraphs = computed(() => currentPractice.value?.passage.split('\n').filter(p => p.trim()) || []);
 const translationParagraphs = computed(() => currentPractice.value?.translation.split('\n').filter(p => p.trim()) || []);
+const currentAffairsParagraphs = computed(() => currentAffairs.value?.passage.split('\n').filter(p => p.trim()) || []);
+const currentAffairsTranslationParagraphs = computed(() => currentAffairs.value?.translation.split('\n').filter(p => p.trim()) || []);
 const answeredCount = computed(() => Object.keys(answers).length);
 const isSubmitted = computed(() => currentPractice.value?.status === 'submitted');
 
@@ -346,7 +501,8 @@ const handleGenerate = async () => {
       ...genForm,
       practiceType: activeType.value
     };
-    const data = await api.post<AiPractice>('/api/practices/generate', payload);
+    const accepted = await api.post<GenerationJobAccepted>('/api/generation-jobs/ai-practice', payload);
+    const data = await waitForGenerationJob<AiPractice>(accepted);
     currentPractice.value = data;
     resetAnswers(data);
     viewMode.value = 'player';
@@ -356,6 +512,30 @@ const handleGenerate = async () => {
   } finally {
     submitting.value = false;
   }
+};
+
+const enterCurrentAffairs = async () => {
+  viewMode.value = 'currentAffairsList';
+  await fetchCurrentAffairs();
+};
+
+const fetchCurrentAffairs = async () => {
+  loading.value = true;
+  try {
+    currentAffairsList.value = await api.get<CurrentAffairsReading[]>('/api/practices/current-affairs/today/list');
+  } catch (err: any) {
+    alert(err.message || err);
+  } finally {
+    loading.value = false;
+  }
+};
+
+const openCurrentAffairs = (reading: CurrentAffairsReading) => {
+  currentAffairs.value = reading;
+  currentAffairsResult.value = null;
+  resetCurrentAffairsAnswers();
+  showTranslation.value = false;
+  viewMode.value = 'currentAffairs';
 };
 
 const openPractice = async (id: number) => {
@@ -391,6 +571,30 @@ const resetAnswers = (practice: AiPractice) => {
 const selectAnswer = (questionId: number, index: number) => {
   if (isSubmitted.value) return;
   answers[questionId] = index;
+};
+
+const resetCurrentAffairsAnswers = () => {
+  Object.keys(answers).forEach(k => delete answers[Number(k)]);
+};
+
+const submitCurrentAffairs = async () => {
+  if (!currentAffairs.value) return;
+  submitting.value = true;
+  try {
+    currentAffairsResult.value = await api.post<CurrentAffairsSubmitResult>(
+      `/api/practices/current-affairs/${currentAffairs.value.id}/submit`,
+      {
+        answers: Object.entries(answers).map(([questionId, selectedIndex]) => ({
+          questionId: Number(questionId),
+          selectedIndex,
+        })),
+      },
+    );
+  } catch (err: any) {
+    alert(err.message || err);
+  } finally {
+    submitting.value = false;
+  }
 };
 
 const handleSubmit = async () => {
@@ -437,6 +641,23 @@ const getOptionClass = (questionId: number, index: number) => {
     active: answers[questionId] === index,
     correct: result.correctIndex === index,
     wrong: answers[questionId] === index && !result.isCorrect
+  };
+};
+
+const getCurrentAffairsResult = (questionId: number): CurrentAffairsQuestionResult | undefined => {
+  return currentAffairsResult.value?.results.find(r => r.questionId === questionId);
+};
+
+const getCurrentAffairsOptionClass = (questionId: number, index: number) => {
+  const result = getCurrentAffairsResult(questionId);
+  if (!result) {
+    return { active: answers[questionId] === index };
+  }
+
+  return {
+    active: answers[questionId] === index,
+    correct: result.correctIndex === index,
+    wrong: answers[questionId] === index && !result.isCorrect,
   };
 };
 
@@ -540,6 +761,21 @@ onMounted(() => {
 .reading .module-icon { background: #ecfdf5; color: #10b981; }
 .cloze .module-icon { background: #fffbeb; color: #f59e0b; }
 .writing .module-icon { background: #f5f3ff; color: #8b5cf6; }
+.current-affairs .module-icon { background: #eef2ff; color: #4f46e5; }
+
+.headlines-box {
+  margin-bottom: var(--spacing-lg);
+  padding: var(--spacing-md);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+}
+
+.headlines-box ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
 
 /* Recent Section */
 .recent-section {

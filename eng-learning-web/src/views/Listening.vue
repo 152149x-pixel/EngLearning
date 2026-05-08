@@ -182,7 +182,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import api from '../api/client';
-import type { ListeningPractice, ListeningPracticeSummary } from '../types/api';
+import { waitForGenerationJob } from '../composables/useGenerationJob';
+import type { GenerationJobAccepted, ListeningPractice, ListeningPracticeSummary } from '../types/api';
 import { ArrowLeft, Headphones, LoaderCircle, Sparkles, Volume2 } from 'lucide-vue-next';
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5071';
@@ -230,7 +231,8 @@ const startNew = () => {
 const generateListening = async () => {
   generating.value = true;
   try {
-    const data = await api.post<ListeningPractice>('/api/listening-practices/generate', form);
+    const accepted = await api.post<GenerationJobAccepted>('/api/generation-jobs/listening-practice', form);
+    const data = await waitForGenerationJob<ListeningPractice>(accepted);
     currentPractice.value = data;
     resetAnswerState(data);
     practices.value = [toSummary(data), ...practices.value.filter((item) => item.listeningId !== data.listeningId)];

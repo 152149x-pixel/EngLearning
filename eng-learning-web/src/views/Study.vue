@@ -67,6 +67,7 @@
                       <FileText v-if="article.outputMode !== 'dialogue'" :size="16" />
                       <MessageSquare v-if="article.outputMode !== 'article'" :size="16" />
                     </span>
+                    <span class="length-label">{{ lengthLabel(article.length) }}</span>
                     <ChevronRight :size="18" />
                   </div>
                 </div>
@@ -304,11 +305,13 @@
 import { ref, onMounted, reactive, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from '../api/client';
+import { waitForGenerationJob } from '../composables/useGenerationJob';
 import type {
   ArticleDetail,
   ArticleSummary,
   DrawnWord,
   DrawnWordsResponse,
+  GenerationJobAccepted,
   GenerateArticleResponse,
   SentenceAnalysis,
   SpeechResponse,
@@ -408,7 +411,8 @@ const handleGenerate = async () => {
       ...genForm,
       wordIds: selectedWordIds.value
     };
-    const data = await api.post<GenerateArticleResponse>('/api/articles/generate', payload);
+    const accepted = await api.post<GenerationJobAccepted>('/api/generation-jobs/article-preview', payload);
+    const data = await waitForGenerationJob<GenerateArticleResponse>(accepted);
     currentArticle.value = normalizeArticle(data);
     viewMode.value = 'reader';
     activeTab.value = data.outputMode === 'dialogue' ? 'dialogue' : 'article';
@@ -494,6 +498,13 @@ const formatLevel = (level: number) => {
 const formatTime = (dateStr: string) => {
   return new Date(dateStr).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
 };
+
+const lengthLabel = (length: string) => ({
+  short: '短篇',
+  medium: '中篇',
+  long: '长篇',
+  extra_long: '超长篇',
+}[length] || length);
 
 const saveArticlePreview = async () => {
   if (!currentArticle.value || !pendingArticlePreview.value) return;
@@ -657,6 +668,16 @@ onMounted(() => {
 .mode-icon {
   display: flex;
   gap: 4px;
+}
+
+.length-label {
+  margin-left: auto;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--primary-light);
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
 }
 
 .empty-state {

@@ -110,16 +110,19 @@
               </div>
 
               <div v-if="selectedSpeechProvider?.voices.length" class="voice-list">
-                <button
+                <div
                   v-for="voice in selectedSpeechProvider.voices"
                   :key="voice.id"
-                  type="button"
-                  class="voice-chip"
+                  class="voice-option"
                   :class="{ active: speechForm.voice === voice.id }"
-                  @click="speechForm.voice = voice.id"
                 >
-                  {{ voice.name }}
-                </button>
+                  <button type="button" class="voice-chip" @click="speechForm.voice = voice.id">
+                    {{ voice.name }}<span v-if="voice.gender"> · {{ voice.gender }}</span>
+                  </button>
+                  <button v-if="voice.gender?.toLowerCase() === 'male'" type="button" class="mini-btn" @click="speechForm.maleVoice = voice.id">男声</button>
+                  <button v-if="voice.gender?.toLowerCase() === 'female'" type="button" class="mini-btn" @click="speechForm.femaleVoice = voice.id">女声</button>
+                  <button v-if="voice.previewUrl" type="button" class="mini-btn" @click="playVoicePreview(voice.previewUrl)">试听</button>
+                </div>
               </div>
 
               <div v-if="speechSuccessMessage" class="feedback success">{{ speechSuccessMessage }}</div>
@@ -307,6 +310,9 @@
                   </div>
 
                   <div class="form-actions">
+                    <button type="button" class="secondary-btn" :disabled="testingAi" @click="testSelectedAiProvider">
+                      {{ testingAi ? '测试中...' : '测试当前模型' }}
+                    </button>
                     <button
                       v-if="aiProviders.length > 1"
                       type="button"
@@ -315,6 +321,13 @@
                     >
                       删除这套配置
                     </button>
+                  </div>
+
+                  <div v-if="aiTestResult" class="feedback" :class="aiTestResult.success ? 'success' : 'error'">
+                    <strong>{{ aiTestResult.success ? '模型测试成功' : '模型测试失败' }}</strong>
+                    <p>{{ aiTestResult.sourceName }} / {{ aiTestResult.model }} / {{ aiTestResult.elapsedMilliseconds }} ms</p>
+                    <p v-if="aiTestResult.output">{{ aiTestResult.output }}</p>
+                    <p v-if="aiTestResult.error">{{ aiTestResult.error }}</p>
                   </div>
                 </div>
               </div>
@@ -349,6 +362,7 @@ import type {
   SaveUserSpeechSettingsRequest,
   SpeechProviderOption,
   SpeechSettingsCatalogResponse,
+  TestAiModelResponse,
   UserAiSettings,
   UserAiProvider,
 } from '../types/api'
@@ -380,6 +394,7 @@ interface SpeechFormState {
 const loading = ref(true)
 const aiSaving = ref(false)
 const speechSaving = ref(false)
+const testingAi = ref(false)
 
 const aiCatalog = ref<AiSettingsCatalogResponse | null>(null)
 const speechCatalog = ref<SpeechSettingsCatalogResponse | null>(null)
@@ -390,6 +405,7 @@ const aiError = ref('')
 const speechError = ref('')
 const aiSuccessMessage = ref('')
 const speechSuccessMessage = ref('')
+const aiTestResult = ref<TestAiModelResponse | null>(null)
 
 const speechForm = reactive<SpeechFormState>({
   providerId: '',
@@ -655,6 +671,35 @@ const saveAiSettings = async () => {
   }
 }
 
+const testSelectedAiProvider = async () => {
+  const provider = selectedAiProvider.value
+  if (!provider) {
+    return
+  }
+
+  testingAi.value = true
+  aiTestResult.value = null
+  aiError.value = ''
+
+  try {
+    aiTestResult.value = await api.post<TestAiModelResponse, { source: string }>('/api/ai/settings/test', {
+      source: provider.id,
+    })
+  } catch (error: any) {
+    aiError.value = error.message || 'AI 模型测试失败'
+  } finally {
+    testingAi.value = false
+  }
+}
+
+const playVoicePreview = (url: string) => {
+  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5071'
+  const audio = new Audio(url.startsWith('http') ? url : `${apiBaseUrl}${url}`)
+  audio.play().catch((error) => {
+    speechError.value = error?.message || '试听失败'
+  })
+}
+
 const saveSpeechSettings = async () => {
   speechSaving.value = true
   speechError.value = ''
@@ -837,6 +882,30 @@ onMounted(loadAll)
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.voice-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #fff;
+}
+
+.voice-option.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+.mini-btn {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
 .multi-provider-head,

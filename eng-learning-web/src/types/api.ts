@@ -573,3 +573,49 @@ export interface AiPractice {
   questions: AiPracticeQuestion[]
   results?: AiPracticeQuestionResult[]
 }
+
+export interface CurrentAffairsQuestion {
+  id: number
+  orderIndex: number
+  questionType: string
+  prompt: string
+  options: ExamOption[]
+}
+
+export interface CurrentAffairsQuestionResult {
+  questionId: number
+  orderIndex: number
+  questionType: string
+  prompt: string
+  options: ExamOption[]
+  correctIndex: number
+  selectedIndex?: number | null
+  isCorrect: boolean
+  correctAnswer: string
+  explanation: string
+}
+
+export interface CurrentAffairsReading {
+  id: number
+  day: string
+  title: string
+  topic: string
+  genre: string
+  level: string
+  difficultyLevel: number
+  passage: string
+  translation: string
+  generatedAt: string
+  headlines: string[]
+  questions: CurrentAffairsQuestion[]
+}
+
+export interface CurrentAffairsSubmitResult {
+  id: number
+  day: string
+  title: string
+  questionCount: number
+  correctCount: number
+  score: number
+  results: CurrentAffairsQuestionResult[]
+}
