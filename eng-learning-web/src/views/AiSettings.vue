@@ -77,17 +77,41 @@
 
                 <div class="field">
                   <span>Voice</span>
-                  <div class="selected-voice">{{ voiceDisplayName(speechForm.voice) }}</div>
+                  <button
+                    type="button"
+                    class="voice-slot"
+                    :class="{ active: selectedVoiceSlot === 'voice' }"
+                    @click="selectedVoiceSlot = 'voice'"
+                  >
+                    <span class="voice-slot-name">Voice</span>
+                    <span class="selected-voice">{{ voiceDisplayName(speechForm.voice) }}</span>
+                  </button>
                 </div>
 
                 <div class="field">
                   <span>Male Voice</span>
-                  <div class="selected-voice">{{ voiceDisplayName(speechForm.maleVoice) }}</div>
+                  <button
+                    type="button"
+                    class="voice-slot"
+                    :class="{ active: selectedVoiceSlot === 'maleVoice' }"
+                    @click="selectedVoiceSlot = 'maleVoice'"
+                  >
+                    <span class="voice-slot-name">Male Voice</span>
+                    <span class="selected-voice">{{ voiceDisplayName(speechForm.maleVoice) }}</span>
+                  </button>
                 </div>
 
                 <div class="field">
                   <span>Female Voice</span>
-                  <div class="selected-voice">{{ voiceDisplayName(speechForm.femaleVoice) }}</div>
+                  <button
+                    type="button"
+                    class="voice-slot"
+                    :class="{ active: selectedVoiceSlot === 'femaleVoice' }"
+                    @click="selectedVoiceSlot = 'femaleVoice'"
+                  >
+                    <span class="voice-slot-name">Female Voice</span>
+                    <span class="selected-voice">{{ voiceDisplayName(speechForm.femaleVoice) }}</span>
+                  </button>
                 </div>
                 <label class="field">
                   <span>Speed</span>
@@ -106,15 +130,25 @@
                   v-for="voice in selectedSpeechProvider.voices"
                   :key="voice.id"
                   class="voice-option"
-                  :class="{ active: speechForm.voice === voice.id || speechForm.maleVoice === voice.id || speechForm.femaleVoice === voice.id }"
+                  :class="{ active: isVoiceAssigned(voice.id), selected: currentVoiceSlotValue === voice.id }"
+                  @click="assignSelectedVoice(voice.id)"
                 >
-                  <div class="voice-chip">
-                    {{ voice.name }}<span v-if="voice.gender"> · {{ voice.gender }}</span>
-                  </div>
-                  <button type="button" class="mini-btn" @click="speechForm.voice = voice.id">主声</button>
-                  <button type="button" class="mini-btn" @click="speechForm.maleVoice = voice.id">男声</button>
-                  <button type="button" class="mini-btn" @click="speechForm.femaleVoice = voice.id">女声</button>
-                  <button v-if="voice.previewUrl" type="button" class="mini-btn" @click="playVoicePreview(voice.previewUrl)">试听</button>
+                  <button type="button" class="voice-choice">
+                    <span class="voice-chip">
+                      {{ voice.name }}<span v-if="voice.gender"> / {{ voice.gender }}</span>
+                    </span>
+                    <span class="voice-choice-meta">{{ selectedVoiceSlotLabel }}</span>
+                  </button>
+                  <button
+                    v-if="voice.previewUrl"
+                    type="button"
+                    class="preview-btn"
+                    title="Preview"
+                    aria-label="Preview"
+                    @click.stop="playVoicePreview(voice.previewUrl)"
+                  >
+                    <Volume2 :size="16" />
+                  </button>
                 </div>
               </div>
 
@@ -346,6 +380,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { Volume2 } from 'lucide-vue-next'
 import api from '../api/client'
 import type {
   AiSettingsCatalogResponse,
@@ -384,6 +419,8 @@ interface SpeechFormState {
   speed: number
 }
 
+type SpeechVoiceSlot = 'voice' | 'maleVoice' | 'femaleVoice'
+
 const loading = ref(true)
 const aiSaving = ref(false)
 const speechSaving = ref(false)
@@ -408,12 +445,34 @@ const speechForm = reactive<SpeechFormState>({
   speed: 1,
 })
 
+const selectedVoiceSlot = ref<SpeechVoiceSlot>('voice')
+
 const aiProviders = ref<AiProviderFormState[]>([])
 const selectedAiProviderId = ref('default')
 
 const selectedSpeechProvider = computed<SpeechProviderOption | null>(() => {
   return speechCatalog.value?.providers.find((provider) => provider.id === speechForm.providerId) ?? null
 })
+
+const voiceSlotLabels: Record<SpeechVoiceSlot, string> = {
+  voice: 'Voice',
+  maleVoice: 'Male Voice',
+  femaleVoice: 'Female Voice',
+}
+
+const selectedVoiceSlotLabel = computed(() => voiceSlotLabels[selectedVoiceSlot.value])
+
+const currentVoiceSlotValue = computed(() => speechForm[selectedVoiceSlot.value])
+
+const assignSelectedVoice = (voiceId: string) => {
+  speechForm[selectedVoiceSlot.value] = voiceId
+  speechError.value = ''
+  speechSuccessMessage.value = ''
+}
+
+const isVoiceAssigned = (voiceId: string) => {
+  return speechForm.voice === voiceId || speechForm.maleVoice === voiceId || speechForm.femaleVoice === voiceId
+}
 
 const voiceDisplayName = (voiceId: string) => {
   if (!voiceId) {
@@ -854,15 +913,32 @@ onMounted(loadAll)
   color: var(--text-main);
 }
 
-.selected-voice {
+.voice-slot {
   width: 100%;
-  min-height: 45px;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px 14px;
-  background: var(--bg-app);
+  background: #fff;
+  color: var(--text-main);
+  text-align: left;
+}
+
+.voice-slot.active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.voice-slot-name {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.selected-voice {
   color: var(--text-main);
   font-weight: 700;
 }
@@ -902,16 +978,38 @@ onMounted(loadAll)
 .voice-option {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: #fff;
+  cursor: pointer;
 }
 
 .voice-option.active {
   border-color: var(--primary);
   background: var(--primary-light);
+}
+
+.voice-option.selected {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
+.voice-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.voice-choice-meta {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
 .mini-btn {
@@ -932,6 +1030,7 @@ onMounted(loadAll)
 }
 
 .voice-chip,
+.preview-btn,
 .secondary-btn,
 .primary-btn {
   border-radius: var(--radius-md);
@@ -950,6 +1049,17 @@ onMounted(loadAll)
   background: var(--primary);
   border-color: var(--primary);
   color: #fff;
+}
+
+.preview-btn {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-main);
 }
 
 .preset-grid {
