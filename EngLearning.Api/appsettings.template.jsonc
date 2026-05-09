@@ -1,0 +1,203 @@
+// ============================================================
+// appsettings.json 配置模板
+// ============================================================
+// 使用方法：
+//   1. 复制此文件为 appsettings.json
+//   2. 填入实际的密钥和连接字符串
+//   3. appsettings.json 已被 .gitignore 忽略，不会提交到仓库
+//
+// 注意：请勿将包含真实密钥的配置文件提交到版本控制！
+// ============================================================
+{
+    // ---- 数据库连接字符串 ----
+    "ConnectionStrings": {
+        // MySQL 连接串，替换为实际的服务器地址、端口、数据库名、用户名和密码
+        "Default": "Server=<DB_HOST>;Port=3306;Database=eng_learning;User ID=<DB_USER>;Password=<DB_PASSWORD>;"
+    },
+
+    // ---- 跨域配置 ----
+    "Cors": {
+        // 允许的前端来源地址列表，设为 ["*"] 则允许所有来源（不推荐用于生产环境）
+        "AllowedOrigins": [
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            "http://localhost:8080"
+        ]
+    },
+
+    // ---- 认证配置 ----
+    "Auth": {
+        // Session 有效天数
+        "SessionDays": 30
+    },
+
+    // ---- 词库导入配置 ----
+    "WordBankImport": {
+        // 词库文件目录路径（相对于项目根目录）
+        "DirectoryPath": "../词库",
+        // 启动时是否自动导入
+        "AutoImportOnStartup": true,
+        // 是否递归扫描子目录
+        "Recursive": true
+    },
+
+    // ---- OpenAI / LLM 配置（主要用于文章生成等） ----
+    "OpenAI": {
+        // API 密钥 - 替换为你的实际密钥
+        "ApiKey": "<YOUR_OPENAI_API_KEY>",
+        // 模型名称
+        "Model": "grok-4.20-0309-non-reasoning",
+        // API 基础 URL（如使用代理或第三方兼容服务）
+        "BaseUrl": "https://<YOUR_API_HOST>",
+        // API 格式：ChatCompletions
+        "ApiFormat": "ChatCompletions",
+        // 自定义端点路径（留空使用默认）
+        "EndpointPath": "",
+        // 最大生成 token 数
+        "MaxTokens": 1200,
+        // 温度参数（0-1，越高越随机）
+        "Temperature": 0.7,
+        // 是否强制 JSON 响应格式
+        "UseJsonResponseFormat": false,
+        // 请求超时秒数
+        "TimeoutSeconds": 120
+    },
+
+    // ---- OpenAI 官方预设默认配置 ----
+    "OpenAIOfficialDefault": {
+        "ApiKey": "<YOUR_OPENAI_API_KEY>",
+        "Model": "grok-4.20-0309-non-reasoning",
+        "BaseUrl": "https://<YOUR_API_HOST>",
+        "ApiFormat": "ChatCompletions",
+        "EndpointPath": "",
+        "MaxTokens": 1200,
+        "Temperature": 0.7,
+        "UseJsonResponseFormat": false,
+        "TimeoutSeconds": 120
+    },
+
+    // ---- 时事搜索专用 OpenAI 配置 ----
+    "CurrentAffairsSearchOpenAI": {
+        "ApiKey": "<YOUR_OPENAI_API_KEY>",
+        "Model": "grok-4.20-0309-non-reasoning",
+        "BaseUrl": "https://<YOUR_API_HOST>",
+        "ApiFormat": "ChatCompletions",
+        "EndpointPath": "",
+        // 时事搜索需要更多 token
+        "MaxTokens": 3500,
+        // 较低温度以获得更准确的结果
+        "Temperature": 0.4,
+        "UseJsonResponseFormat": false,
+        "TimeoutSeconds": 120
+    },
+
+    // ---- 语音 TTS 配置 ----
+    "Speech": {
+        // 默认语音提供商 ID
+        "DefaultProviderId": "mimo",
+        // 音频文件存储目录
+        "StorageFolder": "wwwroot/audio",
+        "Providers": {
+            // ---- Mimo TTS 云端服务 ----
+            "mimo": {
+                "DisplayName": "Mimo TTS",
+                "Description": "原有云端 TTS（Mimo）",
+                "Protocol": "MimoChatCompletions",
+                "RequiresApiKey": true,
+                // Mimo API 密钥 - 替换为实际密钥
+                "ApiKey": "<YOUR_MIMO_API_KEY>",
+                "ApiKeyHeaderName": "api-key",
+                "ApiKeyPrefix": "",
+                "BaseUrl": "https://api.xiaomimimo.com",
+                "EndpointPath": "/v1/chat/completions",
+                "Model": "mimo-v2.5-tts",
+                "Voice": "Chloe",
+                "ResponseFormat": "wav",
+                "Speed": 1.0,
+                "Instructions": "Use an expressive English broadcaster delivery: warm, confident, and engaging, with clear articulation, natural emotional emphasis, and well-placed pauses. Keep the reading faithful to the original text and avoid adding extra words.",
+                "SupportsInstructions": true,
+                "MaxInputLength": 4000,
+                "Voices": [
+                    { "Id": "Chloe", "Name": "Chloe", "Gender": "Female", "PreviewUrl": "/audio/previews/mimo/Chloe.wav" },
+                    { "Id": "mimo_default", "Name": "Mimo Default", "Gender": "Unknown", "PreviewUrl": "/audio/previews/mimo/mimo_default.wav" },
+                    { "Id": "Mia", "Name": "Mia", "Gender": "Female", "PreviewUrl": "/audio/previews/mimo/Mia.wav" },
+                    { "Id": "Milo", "Name": "Milo", "Gender": "Male", "PreviewUrl": "/audio/previews/mimo/Milo.wav" },
+                    { "Id": "Dean", "Name": "Dean", "Gender": "Male", "PreviewUrl": "/audio/previews/mimo/Dean.wav" }
+                ],
+                "MaleVoice": "Milo",
+                "FemaleVoice": "Chloe"
+            },
+            // ---- Qwen TTS 本地服务 ----
+            "qwen-local": {
+                "DisplayName": "Qwen TTS",
+                "Description": "本地 Qwen TTS 服务",
+                "Protocol": "OpenAiSpeechBinary",
+                "RequiresApiKey": false,
+                // 本地 TTS 服务地址
+                "BaseUrl": "http://<LOCAL_TTS_HOST>:8825",
+                "EndpointPath": "/v1/audio/speech",
+                "Model": "qwen-tts",
+                "Voice": "vivian",
+                "ResponseFormat": "wav",
+                "Speed": 1.0,
+                "Instructions": "",
+                "SupportsInstructions": false,
+                "MaxInputLength": 4000,
+                "Voices": [
+                    { "Id": "vivian", "Name": "Vivian", "Gender": "Female", "PreviewUrl": "/audio/previews/qwen-local/vivian.wav" },
+                    { "Id": "cherry", "Name": "Cherry", "Gender": "Female", "PreviewUrl": "/audio/previews/qwen-local/cherry.wav" },
+                    { "Id": "serena", "Name": "Serena", "Gender": "Female", "PreviewUrl": "/audio/previews/qwen-local/serena.wav" },
+                    { "Id": "ethan", "Name": "Ethan", "Gender": "Male", "PreviewUrl": "/audio/previews/qwen-local/ethan.wav" },
+                    { "Id": "momo", "Name": "Momo", "Gender": "Female", "PreviewUrl": "/audio/previews/qwen-local/momo.wav" },
+                    { "Id": "moon", "Name": "Moon", "Gender": "Female", "PreviewUrl": "/audio/previews/qwen-local/moon.wav" },
+                    { "Id": "maia", "Name": "Maia", "Gender": "Female", "PreviewUrl": "/audio/previews/qwen-local/maia.wav" },
+                    { "Id": "kai", "Name": "Kai", "Gender": "Male", "PreviewUrl": "/audio/previews/qwen-local/kai.wav" },
+                    { "Id": "bella", "Name": "Bella", "Gender": "Female", "PreviewUrl": "/audio/previews/qwen-local/bella.wav" },
+                    { "Id": "jennifer", "Name": "Jennifer", "Gender": "Female", "PreviewUrl": "/audio/previews/qwen-local/jennifer.wav" },
+                    { "Id": "ryan", "Name": "Ryan", "Gender": "Male", "PreviewUrl": "/audio/previews/qwen-local/ryan.wav" },
+                    { "Id": "aiden", "Name": "Aiden", "Gender": "Male", "PreviewUrl": "/audio/previews/qwen-local/aiden.wav" }
+                ],
+                "MaleVoice": "ethan",
+                "FemaleVoice": "vivian"
+            },
+            // ---- OpenAI Speech 本地兼容服务 ----
+            "openai-speech-local": {
+                "DisplayName": "OpenAI Speech Local",
+                "Description": "本地 OpenAI 兼容语音服务",
+                "Protocol": "OpenAiSpeechBinary",
+                "RequiresApiKey": true,
+                // 本地语音服务 API 密钥
+                "ApiKey": "<YOUR_LOCAL_SPEECH_API_KEY>",
+                "ApiKeyHeaderName": "Authorization",
+                "ApiKeyPrefix": "Bearer",
+                "BaseUrl": "http://<LOCAL_SPEECH_HOST>:5050",
+                "EndpointPath": "/v1/audio/speech",
+                "Model": "tts-1",
+                "Voice": "en-US-JennyNeural",
+                "ResponseFormat": "mp3",
+                "Speed": 1.1,
+                "Instructions": "",
+                "SupportsInstructions": false,
+                "MaxInputLength": 4000,
+                "Voices": [
+                    { "Id": "en-US-JennyNeural", "Name": "en-US-JennyNeural (United States)", "Gender": "Female", "PreviewUrl": "/audio/previews/openai-speech-local/en-US-JennyNeural.mp3" },
+                    { "Id": "en-GB-SoniaNeural", "Name": "en-GB-SoniaNeural (United Kingdom)", "Gender": "Female", "PreviewUrl": "/audio/previews/openai-speech-local/en-GB-SoniaNeural.mp3" },
+                    { "Id": "en-AU-NatashaNeural", "Name": "en-AU-NatashaNeural (Australia)", "Gender": "Female", "PreviewUrl": "/audio/previews/openai-speech-local/en-AU-NatashaNeural.mp3" },
+                    { "Id": "en-AU-WilliamNeural", "Name": "en-AU-WilliamNeural (Australia)", "Gender": "Male", "PreviewUrl": "/audio/previews/openai-speech-local/en-AU-WilliamNeural.mp3" }
+                ],
+                "MaleVoice": "en-AU-WilliamNeural",
+                "FemaleVoice": "en-AU-NatashaNeural"
+            }
+        }
+    },
+
+    // ---- 日志配置 ----
+    "Logging": {
+        "LogLevel": {
+            "Default": "Information",
+            "Microsoft.AspNetCore": "Warning"
+        }
+    },
+
+    "AllowedHosts": "*"
+}
