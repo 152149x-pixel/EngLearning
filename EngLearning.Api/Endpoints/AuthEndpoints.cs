@@ -14,31 +14,31 @@ public static class AuthEndpoints
 
         group.MapPost("/register", async (HttpContext httpContext, RegisterRequest request, UserService userService, LoginRateLimiter rateLimiter, CancellationToken cancellationToken) =>
         {
-            var ip = GetClientIp(httpContext);
+            var ip = EndpointHelpers.GetClientIp(httpContext);
 
-            // 注册也受同一 IP 限流保护，防止批量注册
-            if (rateLimiter.IsBlocked(ip))
+            if (await rateLimiter.IsBlockedAsync(ip, cancellationToken))
             {
-                var remaining = rateLimiter.GetRemainingLockout(ip);
+                var remaining = await rateLimiter.GetRemainingLockoutAsync(ip, cancellationToken);
                 return Results.Json(new
                 {
-                    message = $"Too many failed attempts. Please try again after {FormatRemaining(remaining)}.",
+                    message = $"Too many attempts. Please try again after {FormatRemaining(remaining)}.",
                     status = StatusCodes.Status429TooManyRequests
                 }, statusCode: StatusCodes.Status429TooManyRequests);
             }
 
-            return Results.Ok(await userService.RegisterAsync(request, cancellationToken));
+            var result = await userService.RegisterAsync(request, cancellationToken);
+            EndpointHelpers.SetAuthCookies(httpContext.Response, result.AccessToken, result.AccessTokenExpiresAt, result.RefreshToken, result.RefreshTokenExpiresAt);
+            return Results.Ok(new AuthPublicResponse(result.AccessTokenExpiresAt, result.RefreshTokenExpiresAt, result.User));
         })
         .WithSummary("Register a new user");
 
         group.MapPost("/login", async (HttpContext httpContext, LoginRequest request, UserService userService, LoginRateLimiter rateLimiter, CancellationToken cancellationToken) =>
         {
-            var ip = GetClientIp(httpContext);
+            var ip = EndpointHelpers.GetClientIp(httpContext);
 
-            // 检查该 IP 是否已被锁定
-            if (rateLimiter.IsBlocked(ip))
+            if (await rateLimiter.IsBlockedAsync(ip, cancellationToken))
             {
-                var remaining = rateLimiter.GetRemainingLockout(ip);
+                var remaining = await rateLimiter.GetRemainingLockoutAsync(ip, cancellationToken);
                 return Results.Json(new
                 {
                     message = $"Too many failed login attempts. Please try again after {FormatRemaining(remaining)}.",
@@ -49,42 +49,51 @@ public static class AuthEndpoints
             try
             {
                 var result = await userService.LoginAsync(request, cancellationToken);
-                // 登录成功，清除失败记录
-                rateLimiter.RecordSuccess(ip);
-                return Results.Ok(result);
+                await rateLimiter.RecordSuccessAsync(ip, cancellationToken);
+                EndpointHelpers.SetAuthCookies(httpContext.Response, result.AccessToken, result.AccessTokenExpiresAt, result.RefreshToken, result.RefreshTokenExpiresAt);
+                return Results.Ok(new AuthPublicResponse(result.AccessTokenExpiresAt, result.RefreshTokenExpiresAt, result.User));
             }
             catch (AppException ex) when (ex.StatusCode == StatusCodes.Status401Unauthorized)
             {
-                // 密码错误，记录失败
-                rateLimiter.RecordFailure(ip);
-
-                // 重新抛出，让全局异常处理器返回 401
+                await rateLimiter.RecordFailureAsync(ip, cancellationToken);
                 throw;
             }
         })
-        .WithSummary("Login and get a bearer token");
+        .WithSummary("Login and get auth cookies");
 
-        group.MapPost("/refresh", async (RefreshTokenRequest request, UserService userService, CancellationToken cancellationToken) =>
+        group.MapPost("/refresh", async (HttpContext httpContext, UserService userService, CancellationToken cancellationToken) =>
         {
-            return Results.Ok(await userService.RefreshAsync(request.RefreshToken, cancellationToken));
+            // 从 httpOnly cookie 读取 refresh token
+            var refreshToken = httpContext.Request.Cookies[EndpointHelpers.RefreshTokenCookieName];
+            if (string.IsNullOrWhiteSpace(refreshToken))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            var result = await userService.RefreshAsync(refreshToken, cancellationToken);
+            EndpointHelpers.SetAuthCookies(httpContext.Response, result.AccessToken, result.AccessTokenExpiresAt, result.RefreshToken, result.RefreshTokenExpiresAt);
+            return Results.Ok(new AuthPublicResponse(result.AccessTokenExpiresAt, result.RefreshTokenExpiresAt, result.User));
         })
-        .WithSummary("Refresh access token using a refresh token");
+        .WithSummary("Refresh session using refresh token cookie");
 
         group.MapPost("/logout", async (HttpContext httpContext, UserService userService, CancellationToken cancellationToken) =>
         {
-            // RequireBearerAuthFilter 已经确保用户已认证
             var user = EndpointHelpers.GetUser(httpContext)!;
-            var token = EndpointHelpers.ReadBearerToken(httpContext.Request)!;
+            var token = EndpointHelpers.ReadAccessToken(httpContext.Request);
 
-            await userService.LogoutAsync(user.Id, token, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                await userService.LogoutAsync(user.Id, token, cancellationToken);
+            }
+
+            EndpointHelpers.ClearAuthCookies(httpContext.Response);
             return Results.Ok(new { message = "Logged out." });
         })
-        .WithSummary("Logout the current user")
+        .WithSummary("Logout and clear auth cookies")
         .WithMetadata(new RequireBearerAuthAttribute());
 
         group.MapGet("/me", (HttpContext httpContext) =>
         {
-            // RequireBearerAuthFilter 已经确保用户已认证
             var user = EndpointHelpers.GetUser(httpContext)!;
             return Results.Ok(new UserProfileResponse(user.Id, user.Username, user.DisplayName));
         })
@@ -92,23 +101,6 @@ public static class AuthEndpoints
         .WithMetadata(new RequireBearerAuthAttribute());
 
         return endpoints;
-    }
-
-    private static string GetClientIp(HttpContext context)
-    {
-        // 优先从反向代理头获取真实 IP
-        var forwarded = context.Request.Headers["X-Forwarded-For"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(forwarded))
-        {
-            // X-Forwarded-For 可能包含多个 IP，取第一个（最接近客户端的）
-            var firstIp = forwarded.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(firstIp))
-            {
-                return firstIp;
-            }
-        }
-
-        return context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
     }
 
     private static string FormatRemaining(TimeSpan? remaining)

@@ -1,4 +1,4 @@
-export type OutputMode = 'article' | 'dialogue' | 'both'
+﻿export type OutputMode = 'article' | 'dialogue' | 'both'
 export type ArticleLength = 'short' | 'medium' | 'long' | 'extra_long'
 
 export interface UserProfile {
@@ -8,8 +8,8 @@ export interface UserProfile {
 }
 
 export interface AuthResponse {
-  token: string
-  expiresAt: string
+  accessTokenExpiresAt: string
+  refreshTokenExpiresAt: string
   user: UserProfile
 }
 
@@ -21,6 +21,7 @@ export interface Library {
   learnedWords: number
   remainingWords: number
   createdAt: string
+  isAggregate: boolean
 }
 
 export interface DrawnWord {
@@ -32,6 +33,8 @@ export interface DrawnWord {
   drawnAt?: string | null
   exampleSentence?: string | null
   exampleTranslation?: string | null
+  difficultyLevel?: number | null
+  difficultyName?: string | null
 }
 
 export interface DrawWordsResponse {
@@ -57,6 +60,64 @@ export interface AiSelectWordsResponse {
 
 export interface DrawnWordsResponse {
   words: DrawnWord[]
+}
+
+export interface LibraryWord {
+  id: number
+  libraryId: number
+  english: string
+  chinese: string
+  position: number
+  difficultyLevel?: number | null
+  difficultyName?: string | null
+}
+
+export interface LibraryWordsResponse {
+  libraryId: number
+  words: LibraryWord[]
+  total: number
+  offset: number
+  limit: number
+  hasMore: boolean
+  nextOffset?: number | null
+}
+
+export interface WordTestWord {
+  id: number
+  libraryId: number
+  english: string
+  chinese: string
+  position: number
+  drawnAt: string
+  errorCount: number
+}
+
+export interface WordTestWordsResponse {
+  words: WordTestWord[]
+}
+
+export interface WordTestSubmitResponse {
+  sessionId: number
+  totalWords: number
+  incorrectWords: number
+  score: number
+  completedAt: string
+}
+
+export interface PersonalWord {
+  id: number
+  libraryId: number
+  libraryName: string
+  english: string
+  chinese: string
+  position: number
+  drawnAt: string
+  errorCount: number
+  lastWrongAt?: string | null
+}
+
+export interface PersonalWordsResponse {
+  words: PersonalWord[]
 }
 
 export interface SentenceAnalysis {

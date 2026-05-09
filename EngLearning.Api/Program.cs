@@ -85,7 +85,7 @@ builder.Services.AddSingleton<DatabaseInitializationState>();
 builder.Services.AddSingleton<MySqlConnectionFactory>();
 builder.Services.AddSingleton<PasswordHasher>();
 builder.Services.AddSingleton<SessionTokenService>();
-builder.Services.AddSingleton<LoginRateLimiter>();
+builder.Services.AddScoped<LoginRateLimiter>();
 builder.Services.AddHostedService<DatabaseInitializationHostedService>();
 builder.Services.AddHostedService<CurrentAffairsReadingHostedService>();
 builder.Services.AddHostedService<GenerationJobWorker>();
@@ -182,8 +182,17 @@ app.Use(async (context, next) =>
             return;
         }
 
-        // 仅对 /api 路径执行 token 验证，避免对静态文件产生不必要的数据库查询
-        var token = EndpointHelpers.ReadBearerToken(context.Request);
+        // XSRF 验证（double-submit cookie 模式）
+        if (!EndpointHelpers.ValidateXsrfToken(context.Request))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsJsonAsync(new { message = "XSRF token validation failed.", status = 403 });
+            return;
+        }
+
+        // 从 cookie 或 Bearer header 读取 access token
+        var token = EndpointHelpers.ReadAccessToken(context.Request);
         if (!string.IsNullOrWhiteSpace(token))
         {
             var userService = context.RequestServices.GetRequiredService<UserService>();

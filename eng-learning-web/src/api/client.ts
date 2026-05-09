@@ -1,29 +1,78 @@
 import axios, { type AxiosRequestConfig, type AxiosResponse } from 'axios'
 
+function getCookie(name: string): string | null {
+  const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'))
+  return match ? decodeURIComponent(match[2]) : null
+}
+
 const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '',
   headers: {
     'Content-Type': 'application/json',
   },
+  withCredentials: true,
 })
 
 http.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token')
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
+  const xsrfToken = getCookie('XSRF-TOKEN')
+  if (xsrfToken) {
+    config.headers['X-XSRF-TOKEN'] = xsrfToken
   }
   return config
 })
 
+let isRefreshing = false
+let refreshPromise: Promise<void> | null = null
+
+function clearLocalSession() {
+  localStorage.removeItem('user')
+  localStorage.removeItem('sessionExpiresAt')
+  localStorage.removeItem('accessTokenExpiresAt')
+  localStorage.removeItem('token')
+}
+
 http.interceptors.response.use(
   (response) => response.data,
-  (error) => {
+  async (error) => {
+    const originalRequest = error.config
+    const requestUrl = originalRequest?.url || ''
+
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !requestUrl.includes('/api/auth/login') &&
+      !requestUrl.includes('/api/auth/register') &&
+      !requestUrl.includes('/api/auth/refresh')
+    ) {
+      originalRequest._retry = true
+
+      if (!isRefreshing) {
+        isRefreshing = true
+        refreshPromise = http
+          .post('/api/auth/refresh')
+          .then(() => {})
+          .catch(() => {
+            clearLocalSession()
+            window.location.href = '/login'
+            throw new Error('Session expired')
+          })
+          .finally(() => {
+            isRefreshing = false
+            refreshPromise = null
+          })
+      }
+
+      await refreshPromise
+      return http(originalRequest)
+    }
+
     if (error.response?.status === 401) {
-      localStorage.removeItem('token')
+      clearLocalSession()
       window.location.href = '/login'
     }
 
-    const message = error.response?.data?.message || '服务器错误，请稍后再试。'
+    const message = error.response?.data?.message || '请求失败，请稍后再试。'
     return Promise.reject(new Error(message))
   },
 )

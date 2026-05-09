@@ -1,3 +1,5 @@
+using EngLearning.Api.Security;
+
 namespace EngLearning.Api.Services;
 
 /// <summary>
@@ -28,7 +30,11 @@ public sealed class SessionCleanupHostedService : BackgroundService
                 await using var scope = _scopeFactory.CreateAsyncScope();
                 var userService = scope.ServiceProvider.GetRequiredService<UserService>();
                 await userService.CleanupExpiredSessionsAsync(stoppingToken);
-                _logger.LogInformation("Session cleanup completed.");
+
+                var rateLimiter = scope.ServiceProvider.GetRequiredService<LoginRateLimiter>();
+                await rateLimiter.CleanupExpiredAsync(stoppingToken);
+
+                _logger.LogInformation("Session and rate-limit cleanup completed.");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

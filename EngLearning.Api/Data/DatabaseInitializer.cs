@@ -60,6 +60,8 @@ public sealed class DatabaseInitializer
         await EnsureIndexAsync(connection, "word_test_sessions", "ix_word_test_sessions_user_created", "KEY ix_word_test_sessions_user_created (user_id, created_at)", cancellationToken);
         await EnsureIndexAsync(connection, "user_word_error_stats", "ix_user_word_error_stats_user_error", "KEY ix_user_word_error_stats_user_error (user_id, error_count)", cancellationToken);
         await EnsureIndexAsync(connection, "words", "ix_words_library_difficulty", "KEY ix_words_library_difficulty (library_id, difficulty_level)", cancellationToken);
+        await EnsureIndexAsync(connection, "words", "ix_words_library_order", "KEY ix_words_library_order (library_id, order_index)", cancellationToken);
+        await EnsureIndexAsync(connection, "words", "ix_words_library_english", "KEY ix_words_library_english (library_id, english)", cancellationToken);
 
         // Refresh token 支持：添加 refresh_token_hash 和 refresh_expires_at 列
         await EnsureColumnAsync(connection, "user_sessions", "refresh_token_hash", "CHAR(64) NULL", cancellationToken);
@@ -515,6 +517,15 @@ public sealed class DatabaseInitializer
             KEY ix_writing_practices_user_created (user_id, created_at),
             KEY ix_writing_practices_user_submitted (user_id, submitted_at),
             CONSTRAINT fk_writing_practices_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            id BIGINT NOT NULL AUTO_INCREMENT,
+            ip_address VARCHAR(45) NOT NULL,
+            attempted_at DATETIME(6) NOT NULL,
+            PRIMARY KEY (id),
+            KEY ix_login_attempts_ip_time (ip_address, attempted_at)
         ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
         """
     ];

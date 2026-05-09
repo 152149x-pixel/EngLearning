@@ -1,124 +1,120 @@
-using System.Collections.Concurrent;
+using EngLearning.Api.Data;
+using MySqlConnector;
 
 namespace EngLearning.Api.Security;
 
 /// <summary>
-/// 基于 IP 的登录失败次数限制器。
-/// 同一 IP 在滑动窗口内密码错误达到上限后，暂时拒绝登录请求。
+/// 基于 IP 的登录失败次数限制器，使用数据库存储。
+/// 支持多实例部署和服务重启后状态保持。
 /// </summary>
 public sealed class LoginRateLimiter
 {
     private const int MaxFailedAttempts = 5;
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
-    private static readonly TimeSpan CleanupInterval = TimeSpan.FromMinutes(5);
 
-    private readonly ConcurrentDictionary<string, IpRecord> _records = new();
-    private DateTimeOffset _lastCleanup = DateTimeOffset.UtcNow;
+    private readonly MySqlConnectionFactory _connectionFactory;
+
+    public LoginRateLimiter(MySqlConnectionFactory connectionFactory)
+    {
+        _connectionFactory = connectionFactory;
+    }
 
     /// <summary>
     /// 检查该 IP 是否已被锁定（失败次数达到上限）。
     /// </summary>
-    public bool IsBlocked(string ipAddress)
+    public async Task<bool> IsBlockedAsync(string ipAddress, CancellationToken cancellationToken = default)
     {
-        CleanupIfNeeded();
-
-        if (_records.TryGetValue(ipAddress, out var record))
-        {
-            record.PruneExpired();
-            return record.FailedCount >= MaxFailedAttempts;
-        }
-
-        return false;
+        var count = await GetFailureCountAsync(ipAddress, cancellationToken);
+        return count >= MaxFailedAttempts;
     }
 
     /// <summary>
     /// 记录一次登录失败。
     /// </summary>
-    public void RecordFailure(string ipAddress)
+    public async Task RecordFailureAsync(string ipAddress, CancellationToken cancellationToken = default)
     {
-        var record = _records.GetOrAdd(ipAddress, _ => new IpRecord());
-        record.AddFailure();
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            INSERT INTO login_attempts (ip_address, attempted_at)
+            VALUES (@ip, @now)
+            """,
+            connection);
+        command.Parameters.AddWithValue("@ip", ipAddress);
+        command.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.UtcDateTime);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>
     /// 登录成功后清除该 IP 的失败记录。
     /// </summary>
-    public void RecordSuccess(string ipAddress)
+    public async Task RecordSuccessAsync(string ipAddress, CancellationToken cancellationToken = default)
     {
-        _records.TryRemove(ipAddress, out _);
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            DELETE FROM login_attempts WHERE ip_address = @ip
+            """,
+            connection);
+        command.Parameters.AddWithValue("@ip", ipAddress);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>
     /// 获取该 IP 剩余的锁定时间。
     /// </summary>
-    public TimeSpan? GetRemainingLockout(string ipAddress)
+    public async Task<TimeSpan?> GetRemainingLockoutAsync(string ipAddress, CancellationToken cancellationToken = default)
     {
-        if (_records.TryGetValue(ipAddress, out var record))
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            SELECT MIN(attempted_at) as oldest
+            FROM login_attempts
+            WHERE ip_address = @ip AND attempted_at > @cutoff
+            """,
+            connection);
+        command.Parameters.AddWithValue("@ip", ipAddress);
+        command.Parameters.AddWithValue("@cutoff", (DateTimeOffset.UtcNow - Window).UtcDateTime);
+
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        if (result is DateTime oldest)
         {
-            record.PruneExpired();
-            if (record.FailedCount >= MaxFailedAttempts && record.OldestTimestamp is { } oldest)
-            {
-                var unlockAt = oldest + Window;
-                var remaining = unlockAt - DateTimeOffset.UtcNow;
-                return remaining > TimeSpan.Zero ? remaining : null;
-            }
+            var unlockAt = new DateTimeOffset(oldest, TimeSpan.Zero) + Window;
+            var remaining = unlockAt - DateTimeOffset.UtcNow;
+            return remaining > TimeSpan.Zero ? remaining : null;
         }
 
         return null;
     }
 
-    private void CleanupIfNeeded()
+    /// <summary>
+    /// 清理过期的失败记录（由 SessionCleanupHostedService 调用）。
+    /// </summary>
+    public async Task CleanupExpiredAsync(CancellationToken cancellationToken = default)
     {
-        var now = DateTimeOffset.UtcNow;
-        if (now - _lastCleanup < CleanupInterval) return;
-        _lastCleanup = now;
-
-        foreach (var (ip, record) in _records)
-        {
-            record.PruneExpired();
-            if (record.FailedCount == 0)
-            {
-                _records.TryRemove(ip, out _);
-            }
-        }
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            DELETE FROM login_attempts WHERE attempted_at < @cutoff
+            """,
+            connection);
+        command.Parameters.AddWithValue("@cutoff", (DateTimeOffset.UtcNow - Window).UtcDateTime);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private sealed class IpRecord
+    private async Task<int> GetFailureCountAsync(string ipAddress, CancellationToken cancellationToken)
     {
-        private readonly object _lock = new();
-        private readonly List<DateTimeOffset> _timestamps = [];
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            SELECT COUNT(*)
+            FROM login_attempts
+            WHERE ip_address = @ip AND attempted_at > @cutoff
+            """,
+            connection);
+        command.Parameters.AddWithValue("@ip", ipAddress);
+        command.Parameters.AddWithValue("@cutoff", (DateTimeOffset.UtcNow - Window).UtcDateTime);
 
-        public int FailedCount
-        {
-            get
-            {
-                lock (_lock) return _timestamps.Count;
-            }
-        }
-
-        public DateTimeOffset? OldestTimestamp
-        {
-            get
-            {
-                lock (_lock) return _timestamps.Count > 0 ? _timestamps[0] : null;
-            }
-        }
-
-        public void AddFailure()
-        {
-            lock (_lock)
-            {
-                _timestamps.Add(DateTimeOffset.UtcNow);
-            }
-        }
-
-        public void PruneExpired()
-        {
-            var cutoff = DateTimeOffset.UtcNow - Window;
-            lock (_lock)
-            {
-                _timestamps.RemoveAll(t => t < cutoff);
-            }
-        }
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
     }
 }

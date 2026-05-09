@@ -54,7 +54,8 @@ public sealed class UserService
         }
         catch (MySqlException exception) when (exception.Number == 1062)
         {
-            throw new AppException(StatusCodes.Status409Conflict, "Username already exists.");
+            // 不泄露用户名是否已存在，返回通用错误信息防止用户名枚举
+            throw new AppException(StatusCodes.Status400BadRequest, "Registration failed. Please try a different username.");
         }
     }
 
