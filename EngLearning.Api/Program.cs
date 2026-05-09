@@ -60,13 +60,24 @@ builder.Services.AddCors(options =>
 
         policy.AllowAnyHeader().AllowAnyMethod();
 
-        if (origins.Length == 0 || origins.Contains("*"))
+        // 必须显式配置允许的来源，不再允许通配符回退
+        if (origins.Length == 0 || origins.All(o => o == "*"))
         {
-            policy.AllowAnyOrigin();
+            // 未配置有效来源时，仅允许同源请求（不设置任何 origin）
+            policy.SetIsOriginAllowed(_ => false);
             return;
         }
 
-        policy.WithOrigins(origins).AllowCredentials();
+        // 过滤掉通配符，只保留具体的来源地址
+        var validOrigins = origins.Where(o => o != "*").ToArray();
+        if (validOrigins.Length > 0)
+        {
+            policy.WithOrigins(validOrigins).AllowCredentials();
+        }
+        else
+        {
+            policy.SetIsOriginAllowed(_ => false);
+        }
     });
 });
 
@@ -74,6 +85,7 @@ builder.Services.AddSingleton<DatabaseInitializationState>();
 builder.Services.AddSingleton<MySqlConnectionFactory>();
 builder.Services.AddSingleton<PasswordHasher>();
 builder.Services.AddSingleton<SessionTokenService>();
+builder.Services.AddSingleton<LoginRateLimiter>();
 builder.Services.AddHostedService<DatabaseInitializationHostedService>();
 builder.Services.AddHostedService<CurrentAffairsReadingHostedService>();
 builder.Services.AddHostedService<GenerationJobWorker>();
