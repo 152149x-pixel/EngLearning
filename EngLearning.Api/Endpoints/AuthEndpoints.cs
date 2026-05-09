@@ -64,18 +64,17 @@ public static class AuthEndpoints
         })
         .WithSummary("Login and get a bearer token");
 
+        group.MapPost("/refresh", async (RefreshTokenRequest request, UserService userService, CancellationToken cancellationToken) =>
+        {
+            return Results.Ok(await userService.RefreshAsync(request.RefreshToken, cancellationToken));
+        })
+        .WithSummary("Refresh access token using a refresh token");
+
         group.MapPost("/logout", async (HttpContext httpContext, UserService userService, CancellationToken cancellationToken) =>
         {
-            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
-            {
-                return EndpointHelpers.Unauthorized();
-            }
-
-            var token = EndpointHelpers.ReadBearerToken(httpContext.Request);
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                return EndpointHelpers.Unauthorized();
-            }
+            // RequireBearerAuthFilter 已经确保用户已认证
+            var user = EndpointHelpers.GetUser(httpContext)!;
+            var token = EndpointHelpers.ReadBearerToken(httpContext.Request)!;
 
             await userService.LogoutAsync(user.Id, token, cancellationToken);
             return Results.Ok(new { message = "Logged out." });
@@ -85,11 +84,8 @@ public static class AuthEndpoints
 
         group.MapGet("/me", (HttpContext httpContext) =>
         {
-            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
-            {
-                return EndpointHelpers.Unauthorized();
-            }
-
+            // RequireBearerAuthFilter 已经确保用户已认证
+            var user = EndpointHelpers.GetUser(httpContext)!;
             return Results.Ok(new UserProfileResponse(user.Id, user.Username, user.DisplayName));
         })
         .WithSummary("Get the current user profile")

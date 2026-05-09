@@ -9,9 +9,14 @@ public sealed record LoginRequest(
     string Username,
     string Password);
 
+public sealed record RefreshTokenRequest(
+    string RefreshToken);
+
 public sealed record AuthResponse(
-    string Token,
-    DateTimeOffset ExpiresAt,
+    string AccessToken,
+    DateTimeOffset AccessTokenExpiresAt,
+    string RefreshToken,
+    DateTimeOffset RefreshTokenExpiresAt,
     UserProfileResponse User);
 
 public sealed record UserProfileResponse(

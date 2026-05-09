@@ -34,6 +34,9 @@ public sealed class DatabaseInitializer
         await EnsureColumnAsync(connection, "drawn_words", "example_sentence", "LONGTEXT NULL", cancellationToken);
         await EnsureColumnAsync(connection, "drawn_words", "example_translation", "LONGTEXT NULL", cancellationToken);
         await EnsureColumnAsync(connection, "drawn_words", "openai_response_id", "VARCHAR(100) NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "word_libraries", "is_aggregate", "TINYINT(1) NOT NULL DEFAULT 0", cancellationToken);
+        await EnsureColumnAsync(connection, "words", "difficulty_level", "INT NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "words", "difficulty_name", "VARCHAR(40) NULL", cancellationToken);
         await EnsureColumnAsync(connection, "user_openai_settings", "selected_provider_id", "VARCHAR(80) NULL", cancellationToken);
         await EnsureColumnAsync(connection, "user_openai_settings", "providers_json", "LONGTEXT NULL", cancellationToken);
         await EnsureColumnAsync(connection, "user_speech_settings", "speed", "DECIMAL(4,2) NOT NULL DEFAULT 1.00", cancellationToken);
@@ -54,6 +57,16 @@ public sealed class DatabaseInitializer
         await EnsureIndexAsync(connection, "current_affairs_readings", "ix_current_affairs_day_index", "KEY ix_current_affairs_day_index (reading_day, article_index)", cancellationToken);
         await EnsureIndexAsync(connection, "generation_jobs", "ix_generation_jobs_user_created", "KEY ix_generation_jobs_user_created (user_id, created_at)", cancellationToken);
         await EnsureIndexAsync(connection, "generation_jobs", "ix_generation_jobs_status_created", "KEY ix_generation_jobs_status_created (status, created_at)", cancellationToken);
+        await EnsureIndexAsync(connection, "word_test_sessions", "ix_word_test_sessions_user_created", "KEY ix_word_test_sessions_user_created (user_id, created_at)", cancellationToken);
+        await EnsureIndexAsync(connection, "user_word_error_stats", "ix_user_word_error_stats_user_error", "KEY ix_user_word_error_stats_user_error (user_id, error_count)", cancellationToken);
+        await EnsureIndexAsync(connection, "words", "ix_words_library_difficulty", "KEY ix_words_library_difficulty (library_id, difficulty_level)", cancellationToken);
+
+        // Refresh token 支持：添加 refresh_token_hash 和 refresh_expires_at 列
+        await EnsureColumnAsync(connection, "user_sessions", "refresh_token_hash", "CHAR(64) NULL", cancellationToken);
+        await EnsureColumnAsync(connection, "user_sessions", "refresh_expires_at", "DATETIME(6) NULL", cancellationToken);
+        await EnsureIndexAsync(connection, "user_sessions", "ix_user_sessions_refresh_token_hash", "UNIQUE KEY ix_user_sessions_refresh_token_hash (refresh_token_hash)", cancellationToken);
+        // 用于清理过期 session 的索引
+        await EnsureIndexAsync(connection, "user_sessions", "ix_user_sessions_expires_at", "KEY ix_user_sessions_expires_at (expires_at)", cancellationToken);
     }
 
     private static readonly string[] SchemaStatements =
@@ -146,6 +159,7 @@ public sealed class DatabaseInitializer
             name VARCHAR(100) NOT NULL,
             source_file VARCHAR(255) NOT NULL,
             total_words INT NOT NULL DEFAULT 0,
+            is_aggregate TINYINT(1) NOT NULL DEFAULT 0,
             created_at DATETIME(6) NOT NULL,
             PRIMARY KEY (id),
             UNIQUE KEY uq_word_libraries_name (name)
@@ -159,6 +173,8 @@ public sealed class DatabaseInitializer
             chinese TEXT NOT NULL,
             part_of_speech VARCHAR(80) NULL,
             phrase_json LONGTEXT NULL,
+            difficulty_level INT NULL,
+            difficulty_name VARCHAR(40) NULL,
             order_index INT NOT NULL,
             created_at DATETIME(6) NOT NULL,
             PRIMARY KEY (id),
@@ -285,6 +301,49 @@ public sealed class DatabaseInitializer
             KEY ix_daily_exam_questions_word_id (word_id),
             CONSTRAINT fk_daily_exam_questions_exam FOREIGN KEY (exam_id) REFERENCES daily_exams(id) ON DELETE CASCADE,
             CONSTRAINT fk_daily_exam_questions_word FOREIGN KEY (word_id) REFERENCES words(id) ON DELETE CASCADE
+        ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS word_test_sessions (
+            id BIGINT NOT NULL AUTO_INCREMENT,
+            user_id BIGINT NOT NULL,
+            selected_days_json LONGTEXT NOT NULL,
+            timezone_offset_minutes INT NOT NULL,
+            round_number INT NOT NULL,
+            total_words INT NOT NULL,
+            incorrect_words INT NOT NULL,
+            score INT NOT NULL,
+            created_at DATETIME(6) NOT NULL,
+            PRIMARY KEY (id),
+            KEY ix_word_test_sessions_user_created (user_id, created_at),
+            CONSTRAINT fk_word_test_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS word_test_session_words (
+            id BIGINT NOT NULL AUTO_INCREMENT,
+            session_id BIGINT NOT NULL,
+            word_id BIGINT NOT NULL,
+            is_correct TINYINT(1) NOT NULL,
+            created_at DATETIME(6) NOT NULL,
+            PRIMARY KEY (id),
+            KEY ix_word_test_session_words_session_id (session_id),
+            KEY ix_word_test_session_words_word_id (word_id),
+            CONSTRAINT fk_word_test_session_words_session FOREIGN KEY (session_id) REFERENCES word_test_sessions(id) ON DELETE CASCADE,
+            CONSTRAINT fk_word_test_session_words_word FOREIGN KEY (word_id) REFERENCES words(id) ON DELETE CASCADE
+        ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS user_word_error_stats (
+            user_id BIGINT NOT NULL,
+            word_id BIGINT NOT NULL,
+            error_count INT NOT NULL DEFAULT 0,
+            last_wrong_at DATETIME(6) NULL,
+            updated_at DATETIME(6) NOT NULL,
+            PRIMARY KEY (user_id, word_id),
+            KEY ix_user_word_error_stats_user_error (user_id, error_count),
+            CONSTRAINT fk_user_word_error_stats_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            CONSTRAINT fk_user_word_error_stats_word FOREIGN KEY (word_id) REFERENCES words(id) ON DELETE CASCADE
         ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
         """,
         """

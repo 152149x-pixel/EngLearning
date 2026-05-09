@@ -90,6 +90,7 @@ builder.Services.AddHostedService<DatabaseInitializationHostedService>();
 builder.Services.AddHostedService<CurrentAffairsReadingHostedService>();
 builder.Services.AddHostedService<GenerationJobWorker>();
 builder.Services.AddHostedService<WordSpeechGenerationWorker>();
+builder.Services.AddHostedService<SessionCleanupHostedService>();
 builder.Services.AddScoped<DatabaseInitializer>();
 builder.Services.AddScoped<UserService>();
 builder.Services.AddScoped<UserOpenAiSettingsService>();
@@ -180,16 +181,17 @@ app.Use(async (context, next) =>
             });
             return;
         }
-    }
 
-    var token = EndpointHelpers.ReadBearerToken(context.Request);
-    if (!string.IsNullOrWhiteSpace(token))
-    {
-        var userService = context.RequestServices.GetRequiredService<UserService>();
-        var user = await userService.ValidateSessionAsync(token, context.RequestAborted);
-        if (user is not null)
+        // 仅对 /api 路径执行 token 验证，避免对静态文件产生不必要的数据库查询
+        var token = EndpointHelpers.ReadBearerToken(context.Request);
+        if (!string.IsNullOrWhiteSpace(token))
         {
-            context.Items[EndpointHelpers.AuthenticatedUserKey] = user;
+            var userService = context.RequestServices.GetRequiredService<UserService>();
+            var user = await userService.ValidateSessionAsync(token, context.RequestAborted);
+            if (user is not null)
+            {
+                context.Items[EndpointHelpers.AuthenticatedUserKey] = user;
+            }
         }
     }
 
@@ -241,17 +243,20 @@ app.MapGet("/health", (DatabaseInitializationState databaseState) =>
     .WithTags("System")
     .WithSummary("Get health status");
 
-app.MapAuthEndpoints();
-app.MapAiSettingsEndpoints();
-app.MapWordLibraryEndpoints();
-app.MapArticleEndpoints();
-app.MapStudyStatsEndpoints();
-app.MapAudioEndpoints();
-app.MapExamEndpoints();
-app.MapPracticeEndpoints();
-app.MapListeningPracticeEndpoints();
-app.MapWritingPracticeEndpoints();
-app.MapGenerationJobEndpoints();
+// 全局 RequireBearerAuthFilter：自动拦截标记了 RequireBearerAuthAttribute 的端点
+var apiGroup = app.MapGroup("").AddEndpointFilter<RequireBearerAuthFilter>();
+
+apiGroup.MapAuthEndpoints();
+apiGroup.MapAiSettingsEndpoints();
+apiGroup.MapWordLibraryEndpoints();
+apiGroup.MapArticleEndpoints();
+apiGroup.MapStudyStatsEndpoints();
+apiGroup.MapAudioEndpoints();
+apiGroup.MapExamEndpoints();
+apiGroup.MapPracticeEndpoints();
+apiGroup.MapListeningPracticeEndpoints();
+apiGroup.MapWritingPracticeEndpoints();
+apiGroup.MapGenerationJobEndpoints();
 
 app.MapFallbackToFile("index.html");
 
