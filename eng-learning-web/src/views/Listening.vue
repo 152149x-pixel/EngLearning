@@ -109,6 +109,16 @@
             <h2>{{ currentPractice.title }}</h2>
             <p>{{ currentPractice.contentType === 'dialogue' ? '对话' : '文章' }} · {{ formatLevel(currentPractice.materialDifficultyLevel) }}</p>
           </div>
+          <div class="inline-actions">
+            <button class="btn secondary sm" :disabled="generating" @click="generateListening">
+              <Sparkles :size="16" />
+              <span>重新生成</span>
+            </button>
+            <button class="btn danger sm" :disabled="submitting || generating" @click="deleteCurrentPractice">
+              <Trash2 :size="16" />
+              <span>删除</span>
+            </button>
+          </div>
         </div>
 
         <div class="audio-panel">
@@ -187,7 +197,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import api from '../api/client';
 import { waitForGenerationJob } from '../composables/useGenerationJob';
 import type { GenerationJobAccepted, ListeningPractice, ListeningPracticeSummary } from '../types/api';
-import { ArrowLeft, Headphones, LoaderCircle, Sparkles, Volume2 } from 'lucide-vue-next';
+import { ArrowLeft, Headphones, LoaderCircle, Sparkles, Trash2, Volume2 } from 'lucide-vue-next';
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
 
@@ -237,6 +247,7 @@ const generateListening = async () => {
     const accepted = await api.post<GenerationJobAccepted>('/api/generation-jobs/listening-practice', form);
     const data = await waitForGenerationJob<ListeningPractice>(accepted);
     currentPractice.value = data;
+    syncFormFromPractice(data);
     resetAnswerState(data);
     practices.value = [toSummary(data), ...practices.value.filter((item) => item.listeningId !== data.listeningId)];
     showTranscript.value = false;
@@ -254,6 +265,7 @@ const openPractice = async (id: number) => {
   try {
     const data = await api.get<ListeningPractice>(`/api/listening-practices/${id}`);
     currentPractice.value = data;
+    syncFormFromPractice(data);
     resetAnswerState(data);
     showTranscript.value = false;
     showTranslation.value = false;
@@ -262,6 +274,34 @@ const openPractice = async (id: number) => {
     alert(err.message || err);
   } finally {
     loading.value = false;
+  }
+};
+
+const syncFormFromPractice = (practice: ListeningPractice) => {
+  form.contentType = practice.contentType;
+  form.topic = practice.topic || '';
+  form.genre = practice.genre || form.genre;
+  form.materialDifficultyLevel = practice.materialDifficultyLevel || form.materialDifficultyLevel;
+  form.questionDifficultyLevel = practice.questionDifficultyLevel || form.questionDifficultyLevel;
+  form.questionCount = practice.questionCount || form.questionCount;
+  form.generateQuestions = practice.questionCount > 0;
+};
+
+const deleteCurrentPractice = async () => {
+  if (!currentPractice.value) return;
+
+  const listeningId = currentPractice.value.listeningId;
+  submitting.value = true;
+  try {
+    await api.delete(`/api/listening-practices/${listeningId}`);
+    practices.value = practices.value.filter((item) => item.listeningId !== listeningId);
+    currentPractice.value = null;
+    Object.keys(answers).forEach((key) => delete answers[Number(key)]);
+    viewMode.value = practices.value.length ? 'list' : 'generate';
+  } catch (err: any) {
+    alert(err.message || err);
+  } finally {
+    submitting.value = false;
   }
 };
 
@@ -377,6 +417,23 @@ onMounted(fetchPractices);
 .page-header h1 {
   font-size: 1.9rem;
   margin-bottom: 4px;
+}
+
+.inline-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-left: auto;
+}
+
+.btn.sm {
+  padding: 8px 12px;
+  font-size: 0.85rem;
+}
+
+.btn.danger {
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 .page-header p,

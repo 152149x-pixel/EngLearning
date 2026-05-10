@@ -73,6 +73,22 @@ public static class ListeningPracticeEndpoints
         })
         .WithSummary("Submit listening answers and score them");
 
+        group.MapDelete("/{listeningId:long}", async (
+            HttpContext httpContext,
+            long listeningId,
+            ListeningPracticeService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            await service.DeleteAsync(user.Id, listeningId, cancellationToken);
+            return Results.NoContent();
+        })
+        .WithSummary("Delete a generated listening practice");
+
         return endpoints;
     }
 }

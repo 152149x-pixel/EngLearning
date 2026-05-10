@@ -35,6 +35,28 @@ public static class WordLibraryEndpoints
         })
         .WithSummary("Import JSON word libraries from a folder");
 
+        libraries.MapPost("/aggregate/rebuild", async (HttpContext httpContext, WordLibraryService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.RebuildAggregateLibraryAsync(user.Id, cancellationToken));
+        })
+        .WithSummary("Rebuild the deduplicated aggregate word library");
+
+        libraries.MapGet("/{libraryId:long}/words", async (HttpContext httpContext, long libraryId, string? q, int? offset, int? limit, WordLibraryService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out _))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.GetLibraryWordsAsync(libraryId, q, offset ?? 0, limit ?? 100, cancellationToken));
+        })
+        .WithSummary("List all words in a library with search and paging");
+
         libraries.MapPost("/{libraryId:long}/draw", async (HttpContext httpContext, long libraryId, DrawWordsRequest request, WordLibraryService service, CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
@@ -42,7 +64,7 @@ public static class WordLibraryEndpoints
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.DrawWordsAsync(user.Id, libraryId, request.Count, cancellationToken));
+            return Results.Ok(await service.DrawWordsAsync(user.Id, libraryId, request, cancellationToken));
         })
         .WithSummary("Draw new words from a library");
 
@@ -68,17 +90,56 @@ public static class WordLibraryEndpoints
         })
         .WithSummary("Save AI-selected words after the user approves the preview");
 
-        endpoints.MapGet("/api/words/drawn", async (HttpContext httpContext, long? libraryId, int? limit, WordLibraryService service, CancellationToken cancellationToken) =>
+        endpoints.MapGet("/api/words/drawn", async (HttpContext httpContext, long? libraryId, int? limit, string? day, int? timezoneOffsetMinutes, WordLibraryService service, CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))
             {
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.GetDrawnWordsAsync(user.Id, libraryId, limit ?? 100, cancellationToken));
+            return Results.Ok(await service.GetDrawnWordsAsync(user.Id, libraryId, limit ?? 100, day, timezoneOffsetMinutes ?? 0, cancellationToken));
         })
         .WithTags("Words")
         .WithSummary("List words already drawn by the current user")
+        .WithMetadata(new RequireBearerAuthAttribute());
+
+        endpoints.MapGet("/api/words/personal", async (HttpContext httpContext, string? sort, int? limit, WordLibraryService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.GetPersonalWordsAsync(user.Id, sort, limit ?? 500, cancellationToken));
+        })
+        .WithTags("Words")
+        .WithSummary("List all drawn words in the current user's personal word library")
+        .WithMetadata(new RequireBearerAuthAttribute());
+
+        endpoints.MapPost("/api/words/test", async (HttpContext httpContext, WordTestWordsRequest request, WordLibraryService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.GetWordTestWordsAsync(user.Id, request, cancellationToken));
+        })
+        .WithTags("Words")
+        .WithSummary("Create a shuffled word test from words drawn on selected dates")
+        .WithMetadata(new RequireBearerAuthAttribute());
+
+        endpoints.MapPost("/api/words/test/submit", async (HttpContext httpContext, WordTestSubmitRequest request, WordLibraryService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.SubmitWordTestRoundAsync(user.Id, request, cancellationToken));
+        })
+        .WithTags("Words")
+        .WithSummary("Save one word-test round and update word error counts")
         .WithMetadata(new RequireBearerAuthAttribute());
 
         endpoints.MapGet("/api/words/search", async (HttpContext httpContext, string q, int? limit, WordLibraryService service, CancellationToken cancellationToken) =>

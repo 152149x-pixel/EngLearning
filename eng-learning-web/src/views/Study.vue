@@ -210,7 +210,7 @@
             </div>
           </div>
 
-          <button type="submit" :disabled="submitting || selectedWordIds.length === 0" class="btn primary full-btn">
+          <button type="submit" :disabled="submitting || generationWordIds.length === 0" class="btn primary full-btn">
             <Sparkles v-if="!submitting" :size="20" />
             <span v-if="!submitting">{{ $t('study.generateBtn') }}</span>
             <span v-else class="loader"></span>
@@ -229,14 +229,18 @@
           <h2>{{ currentArticle.title }}</h2>
         </div>
         <div class="header-right">
-          <div v-if="pendingArticlePreview" class="preview-actions">
-            <button @click="handleGenerate" :disabled="submitting" class="btn secondary sm">
+          <div class="preview-actions">
+            <button @click="handleGenerate" :disabled="submitting || generationWordIds.length === 0" class="btn secondary sm">
               <Sparkles v-if="!submitting" :size="16" />
               <span>{{ submitting ? '生成中' : '重新生成' }}</span>
             </button>
-            <button @click="saveArticlePreview" :disabled="submitting" class="btn primary sm">
+            <button v-if="pendingArticlePreview" @click="saveArticlePreview" :disabled="submitting" class="btn primary sm">
               <span v-if="!submitting">满意，保存入库</span>
               <span v-else class="loader"></span>
+            </button>
+            <button @click="deleteCurrentArticle" :disabled="submitting" class="btn danger sm">
+              <X :size="16" />
+              <span>{{ pendingArticlePreview ? '删除预览' : '删除' }}</span>
             </button>
           </div>
           <div class="tab-switcher" v-if="currentArticle.outputMode === 'both'">
@@ -412,12 +416,20 @@ const showFullTranslation = ref(false);
 
 const articles = ref<ArticleSummary[]>([]);
 const drawnWords = ref<DrawnWord[]>([]);
+const generationWords = ref<DrawnWord[]>([]);
 const selectedWordIds = ref<number[]>([]);
 const currentArticle = ref<ArticleDetail | null>(null);
 const articleChoices = ref<ArticleDetail[]>([]);
 const selectedSentence = ref<SentenceAnalysis | null>(null);
 const audioPlayer = ref<HTMLAudioElement | null>(null);
 const pendingArticlePreview = computed(() => currentArticle.value?.id === 0);
+const generationWordIds = computed(() => {
+  if (selectedWordIds.value.length > 0) {
+    return selectedWordIds.value;
+  }
+
+  return currentArticle.value?.words.map((word) => word.id) || [];
+});
 
 const dailyStats = ref<DailyStudyStats | null>(null);
 const selectedDate = ref<string>(new Date().toISOString().split('T')[0]);
@@ -450,14 +462,8 @@ const displayedDrawnWords = computed(() => {
   if (wordSearchQuery.value.trim()) {
     return searchResults.value;
   }
-  
-  // Group drawn words by date and filter by genSelectedDate
-  return drawnWords.value.filter(w => {
-    if (!w.drawnAt) return false;
-    const d = new Date(w.drawnAt);
-    const dStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    return dStr === genSelectedDate.value;
-  });
+
+  return generationWords.value;
 });
 
 const handleWordSearch = async () => {
@@ -480,6 +486,18 @@ const handleWordSearch = async () => {
 watch(wordSearchQuery, () => {
   if (!wordSearchQuery.value) {
     searchResults.value = [];
+  }
+});
+
+watch(genSelectedDate, () => {
+  if (viewMode.value === 'generate' && !wordSearchQuery.value.trim()) {
+    fetchGenerationWords();
+  }
+});
+
+watch(viewMode, (next) => {
+  if (next === 'generate' && generationWords.value.length === 0) {
+    fetchGenerationWords();
   }
 });
 
@@ -581,8 +599,23 @@ const fetchArticles = async () => {
 const fetchDrawnWords = async () => {
   loadingWords.value = true;
   try {
-    const data = await api.get<DrawnWordsResponse>('/api/words/drawn?limit=500');
+    const data = await api.get<DrawnWordsResponse>('/api/words/drawn?limit=100');
     drawnWords.value = data.words;
+  } catch (err) {
+    console.error(err);
+  } finally {
+    loadingWords.value = false;
+  }
+};
+
+const fetchGenerationWords = async () => {
+  loadingWords.value = true;
+  try {
+    const timezoneOffsetMinutes = -new Date().getTimezoneOffset();
+    const data = await api.get<DrawnWordsResponse>(
+      `/api/words/drawn?day=${encodeURIComponent(genSelectedDate.value)}&timezoneOffsetMinutes=${timezoneOffsetMinutes}&limit=100`,
+    );
+    generationWords.value = data.words;
   } catch (err) {
     console.error(err);
   } finally {
@@ -602,15 +635,21 @@ const toggleWord = (id: number) => {
 };
 
 const selectAllWords = () => {
-  selectedWordIds.value = drawnWords.value.slice(0, 100).map((word) => word.id);
+  selectedWordIds.value = displayedDrawnWords.value.slice(0, 100).map((word) => word.id);
 };
 
 const handleGenerate = async () => {
+  const wordIds = generationWordIds.value;
+  if (wordIds.length === 0) {
+    alert('请先选择单词');
+    return;
+  }
+
   submitting.value = true;
   try {
     const payload = {
       ...genForm,
-      wordIds: selectedWordIds.value
+      wordIds
     };
     const accepted = await api.post<GenerationJobAccepted>('/api/generation-jobs/article-preview', payload);
     const data = await waitForGenerationJob<GenerateArticleResponse>(accepted);
@@ -629,6 +668,7 @@ const openArticle = async (id: number) => {
     const data = await api.get<ArticleDetail>(`/api/articles/${id}`);
     currentArticle.value = normalizeArticle(data);
     articleChoices.value = [currentArticle.value];
+    syncGenerationStateFromArticle(currentArticle.value);
     viewMode.value = 'reader';
     activeTab.value = data.outputMode === 'dialogue' ? 'dialogue' : 'article';
     selectedSentence.value = null;
@@ -646,9 +686,50 @@ const selectSentence = (sentence: SentenceAnalysis) => {
 
 const selectArticleChoice = (article: ArticleDetail) => {
   currentArticle.value = article;
+  syncGenerationStateFromArticle(article);
   activeTab.value = article.outputMode === 'dialogue' ? 'dialogue' : 'article';
   selectedSentence.value = null;
   showFullTranslation.value = false;
+};
+
+const syncGenerationStateFromArticle = (article: ArticleDetail) => {
+  selectedWordIds.value = article.words.map((word) => word.id).slice(0, 100);
+  genForm.difficultyLevel = article.difficultyLevel || genForm.difficultyLevel;
+  genForm.genre = article.genre || genForm.genre;
+  genForm.topic = article.topic || '';
+  genForm.length = article.length || genForm.length;
+  genForm.outputMode = article.outputMode || genForm.outputMode;
+};
+
+const deleteCurrentArticle = async () => {
+  if (!currentArticle.value) return;
+
+  const article = currentArticle.value;
+  submitting.value = true;
+  try {
+    if (!pendingArticlePreview.value) {
+      await api.delete(`/api/articles/${article.id}`);
+      articles.value = articles.value.filter((item) => item.id !== article.id);
+      fetchDailyStats();
+    }
+
+    articleChoices.value = pendingArticlePreview.value
+      ? articleChoices.value.filter((item) => item !== article)
+      : articleChoices.value.filter((item) => item.id !== article.id);
+    currentArticle.value = articleChoices.value[0] || null;
+    if (currentArticle.value) {
+      syncGenerationStateFromArticle(currentArticle.value);
+      activeTab.value = currentArticle.value.outputMode === 'dialogue' ? 'dialogue' : 'article';
+    } else {
+      viewMode.value = 'generate';
+    }
+    selectedSentence.value = null;
+    showFullTranslation.value = false;
+  } catch (err: any) {
+    alert(err.message || err);
+  } finally {
+    submitting.value = false;
+  }
 };
 
 const getAudioUrl = (url: string) => {
@@ -1268,6 +1349,11 @@ onMounted(() => {
 .preview-actions .btn.sm {
   padding: 8px 12px;
   font-size: 0.85rem;
+}
+
+.btn.danger {
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 .icon-btn {

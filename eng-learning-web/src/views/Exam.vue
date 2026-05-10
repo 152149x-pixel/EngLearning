@@ -235,6 +235,16 @@
               <h2>{{ currentPractice.title }}</h2>
               <span class="badge">{{ activeType === 'reading' ? '阅读' : '完形' }} · {{ formatLevel(currentPractice.difficultyLevel) }}</span>
             </div>
+            <div class="inline-actions">
+              <button class="btn secondary sm" :disabled="submitting" @click="handleGenerate">
+                <Sparkles :size="16" />
+                <span>重新生成</span>
+              </button>
+              <button class="btn danger sm" :disabled="submitting" @click="deleteCurrentPractice">
+                <Trash2 :size="16" />
+                <span>删除</span>
+              </button>
+            </div>
           </header>
           
           <div class="passage-content">
@@ -429,7 +439,8 @@ import {
   ArrowLeft, 
   Sparkles,
   LoaderCircle,
-  CheckCircle2
+  CheckCircle2,
+  Trash2
 } from 'lucide-vue-next';
 
 // View States
@@ -504,7 +515,10 @@ const handleGenerate = async () => {
     const accepted = await api.post<GenerationJobAccepted>('/api/generation-jobs/ai-practice', payload);
     const data = await waitForGenerationJob<AiPractice>(accepted);
     currentPractice.value = data;
+    syncFormFromPractice(data);
     resetAnswers(data);
+    practices.value = [toSummary(data), ...practices.value.filter((item) => item.practiceId !== data.practiceId)];
+    recentPractices.value = [toSummary(data), ...recentPractices.value.filter((item) => item.practiceId !== data.practiceId)].slice(0, 5);
     viewMode.value = 'player';
     showTranslation.value = false;
   } catch (err: any) {
@@ -544,6 +558,7 @@ const openPractice = async (id: number) => {
     const data = await api.get<AiPractice>(`/api/practices/${id}`);
     currentPractice.value = data;
     activeType.value = data.practiceType;
+    syncFormFromPractice(data);
     resetAnswers(data);
     viewMode.value = 'player';
     showTranslation.value = false;
@@ -575,6 +590,32 @@ const selectAnswer = (questionId: number, index: number) => {
 
 const resetCurrentAffairsAnswers = () => {
   Object.keys(answers).forEach(k => delete answers[Number(k)]);
+};
+
+const syncFormFromPractice = (practice: AiPractice) => {
+  genForm.topic = practice.topic || '';
+  genForm.genre = practice.genre || genForm.genre;
+  genForm.difficultyLevel = practice.difficultyLevel || genForm.difficultyLevel;
+  genForm.questionCount = practice.questionCount || genForm.questionCount;
+};
+
+const deleteCurrentPractice = async () => {
+  if (!currentPractice.value) return;
+
+  const practiceId = currentPractice.value.practiceId;
+  submitting.value = true;
+  try {
+    await api.delete(`/api/practices/${practiceId}`);
+    practices.value = practices.value.filter((item) => item.practiceId !== practiceId);
+    recentPractices.value = recentPractices.value.filter((item) => item.practiceId !== practiceId);
+    currentPractice.value = null;
+    resetCurrentAffairsAnswers();
+    viewMode.value = practices.value.length ? 'list' : 'generate';
+  } catch (err: any) {
+    alert(err.message || err);
+  } finally {
+    submitting.value = false;
+  }
 };
 
 const submitCurrentAffairs = async () => {
@@ -663,6 +704,22 @@ const getCurrentAffairsOptionClass = (questionId: number, index: number) => {
 
 const formatLevel = (level: number) => ['未知', '基础', '初级', '中级', '高级'][level] || '中级';
 
+const toSummary = (practice: AiPractice): AiPracticeSummary => ({
+  practiceId: practice.practiceId,
+  practiceType: practice.practiceType,
+  title: practice.title,
+  topic: practice.topic,
+  genre: practice.genre,
+  level: practice.level,
+  difficultyLevel: practice.difficultyLevel,
+  status: practice.status,
+  questionCount: practice.questionCount,
+  score: practice.score,
+  correctCount: practice.correctCount,
+  createdAt: practice.createdAt,
+  submittedAt: practice.submittedAt,
+});
+
 const formatDate = (dateStr: string) => {
   const date = new Date(dateStr);
   return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -700,6 +757,23 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: var(--spacing-md);
+}
+
+.inline-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-left: auto;
+}
+
+.btn.sm {
+  padding: 8px 12px;
+  font-size: 0.85rem;
+}
+
+.btn.danger {
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 /* Dashboard Grid */

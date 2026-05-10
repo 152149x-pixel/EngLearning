@@ -12,10 +12,11 @@ export const waitForGenerationJob = async <T>(
   const deadline = Date.now() + timeoutMs
 
   while (Date.now() < deadline) {
-    const detail = await api.get<GenerationJobDetail>(`/api/generation-jobs/${accepted.jobId}`)
+    const detail = await api.get<GenerationJobDetail>(`/api/generation-jobs/${accepted.jobId}?includePayload=false`)
 
     if (detail.status === 'succeeded') {
-      return detail.resultPayload as T
+      const completedDetail = await api.get<GenerationJobDetail>(`/api/generation-jobs/${accepted.jobId}`)
+      return completedDetail.resultPayload as T
     }
 
     if (!ACTIVE_STATUSES.has(detail.status)) {

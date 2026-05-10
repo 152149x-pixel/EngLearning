@@ -155,14 +155,17 @@ public sealed class AiModelTestService
         string? output,
         string? error)
     {
+        var usesServerManagedProvider = string.Equals(sourceId, "official-default", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(sourceId, "system-default", StringComparison.OrdinalIgnoreCase);
+
         return new TestAiModelResponse(
             sourceId,
             sourceName,
             success,
-            options.BaseUrl,
+            usesServerManagedProvider ? null : options.BaseUrl,
             options.Model,
-            options.ApiFormat,
-            endpoint,
+            usesServerManagedProvider ? null : options.ApiFormat,
+            usesServerManagedProvider ? null : endpoint,
             timeoutSeconds,
             elapsedMilliseconds,
             responseId,

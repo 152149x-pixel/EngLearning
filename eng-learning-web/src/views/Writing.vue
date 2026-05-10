@@ -92,6 +92,16 @@
             <h2>{{ currentPractice.title }}</h2>
             <p>{{ formatLevel(currentPractice.difficultyLevel) }} · {{ currentPractice.wordCount }} 词</p>
           </div>
+          <div class="inline-actions">
+            <button class="btn secondary sm" :disabled="generating" @click="generatePractice">
+              <Sparkles :size="16" />
+              <span>重新生成</span>
+            </button>
+            <button class="btn danger sm" :disabled="submitting || generating" @click="deleteCurrentPractice">
+              <Trash2 :size="16" />
+              <span>删除</span>
+            </button>
+          </div>
         </div>
 
         <div class="prompt-box">
@@ -198,7 +208,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import api from '../api/client';
 import { waitForGenerationJob } from '../composables/useGenerationJob';
 import type { GenerationJobAccepted, WritingPractice, WritingPracticeSummary } from '../types/api';
-import { ArrowLeft, CheckCircle2, LoaderCircle, PenLine, Sparkles, Eye, EyeOff } from 'lucide-vue-next';
+import { ArrowLeft, CheckCircle2, LoaderCircle, PenLine, Sparkles, Eye, EyeOff, Trash2 } from 'lucide-vue-next';
 
 const viewMode = ref<'list' | 'empty' | 'generate' | 'workspace'>('list');
 const loading = ref(false);
@@ -264,6 +274,7 @@ const generatePractice = async () => {
     const accepted = await api.post<GenerationJobAccepted>('/api/generation-jobs/writing-practice', payload);
     const data = await waitForGenerationJob<WritingPractice>(accepted);
     currentPractice.value = data;
+    syncFormFromPractice(data);
     essay.value = data.userEssay || '';
     syncReferenceForm(data);
     showSample.value = false;
@@ -281,6 +292,7 @@ const openPractice = async (id: number) => {
   try {
     const data = await api.get<WritingPractice>(`/api/writing-practices/${id}`);
     currentPractice.value = data;
+    syncFormFromPractice(data);
     essay.value = data.userEssay || '';
     syncReferenceForm(data);
     showSample.value = false;
@@ -289,6 +301,36 @@ const openPractice = async (id: number) => {
     alert(err.message || err);
   } finally {
     loading.value = false;
+  }
+};
+
+const syncFormFromPractice = (practice: WritingPractice) => {
+  form.prompt = practice.prompt || '';
+  form.topic = practice.topic || '';
+  form.genre = practice.genre || form.genre;
+  form.difficultyLevel = practice.difficultyLevel || form.difficultyLevel;
+  form.wordCount = practice.wordCount || form.wordCount;
+};
+
+const deleteCurrentPractice = async () => {
+  if (!currentPractice.value) return;
+
+  const writingId = currentPractice.value.writingId;
+  submitting.value = true;
+  try {
+    await api.delete(`/api/writing-practices/${writingId}`);
+    practices.value = practices.value.filter((item) => item.writingId !== writingId);
+    currentPractice.value = null;
+    essay.value = '';
+    referenceForm.viewedSampleEssay = false;
+    referenceForm.usedOtherReference = false;
+    referenceForm.referenceNote = '';
+    showSample.value = false;
+    viewMode.value = practices.value.length ? 'list' : 'generate';
+  } catch (err: any) {
+    alert(err.message || err);
+  } finally {
+    submitting.value = false;
   }
 };
 
@@ -374,6 +416,23 @@ onMounted(fetchPractices);
 .page-header h1 {
   font-size: 1.9rem;
   margin-bottom: 4px;
+}
+
+.inline-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-left: auto;
+}
+
+.btn.sm {
+  padding: 8px 12px;
+  font-size: 0.85rem;
+}
+
+.btn.danger {
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 .page-header p,

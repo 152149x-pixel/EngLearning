@@ -158,6 +158,25 @@ public sealed class ListeningPracticeService
             questions.Select(ToQuestionResponse).ToArray());
     }
 
+    public async Task DeleteAsync(long userId, long listeningId, CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            DELETE FROM listening_practices
+            WHERE id = @listeningId AND user_id = @userId
+            """,
+            connection);
+        command.Parameters.AddWithValue("@listeningId", listeningId);
+        command.Parameters.AddWithValue("@userId", userId);
+
+        var affected = await command.ExecuteNonQueryAsync(cancellationToken);
+        if (affected == 0)
+        {
+            throw new AppException(StatusCodes.Status404NotFound, "Listening practice not found.");
+        }
+    }
+
     public async Task<SubmitListeningPracticeResponse> SubmitAsync(
         long userId,
         long listeningId,

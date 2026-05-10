@@ -56,7 +56,9 @@ public sealed class DatabaseInitializer
         await DropIndexIfExistsAsync(connection, "current_affairs_readings", "ux_current_affairs_reading_day", cancellationToken);
         await EnsureIndexAsync(connection, "current_affairs_readings", "ix_current_affairs_day_index", "KEY ix_current_affairs_day_index (reading_day, article_index)", cancellationToken);
         await EnsureIndexAsync(connection, "generation_jobs", "ix_generation_jobs_user_created", "KEY ix_generation_jobs_user_created (user_id, created_at)", cancellationToken);
+        await EnsureIndexAsync(connection, "generation_jobs", "ix_generation_jobs_user_type_status_created", "KEY ix_generation_jobs_user_type_status_created (user_id, job_type, status, created_at)", cancellationToken);
         await EnsureIndexAsync(connection, "generation_jobs", "ix_generation_jobs_status_created", "KEY ix_generation_jobs_status_created (status, created_at)", cancellationToken);
+        await EnsureIndexAsync(connection, "drawn_words", "ix_drawn_words_user_drawn_at", "KEY ix_drawn_words_user_drawn_at (user_id, drawn_at)", cancellationToken);
         await EnsureIndexAsync(connection, "word_test_sessions", "ix_word_test_sessions_user_created", "KEY ix_word_test_sessions_user_created (user_id, created_at)", cancellationToken);
         await EnsureIndexAsync(connection, "user_word_error_stats", "ix_user_word_error_stats_user_error", "KEY ix_user_word_error_stats_user_error (user_id, error_count)", cancellationToken);
         await EnsureIndexAsync(connection, "words", "ix_words_library_difficulty", "KEY ix_words_library_difficulty (library_id, difficulty_level)", cancellationToken);

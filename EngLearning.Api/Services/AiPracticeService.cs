@@ -150,6 +150,25 @@ public sealed class AiPracticeService
             questions.Select(ToQuestionResponse).ToArray());
     }
 
+    public async Task DeleteAsync(long userId, long practiceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            DELETE FROM ai_practices
+            WHERE id = @practiceId AND user_id = @userId
+            """,
+            connection);
+        command.Parameters.AddWithValue("@practiceId", practiceId);
+        command.Parameters.AddWithValue("@userId", userId);
+
+        var affected = await command.ExecuteNonQueryAsync(cancellationToken);
+        if (affected == 0)
+        {
+            throw new AppException(StatusCodes.Status404NotFound, "Practice not found.");
+        }
+    }
+
     public async Task<SubmitAiPracticeResponse> SubmitAsync(long userId, long practiceId, SubmitAiPracticeRequest request, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);

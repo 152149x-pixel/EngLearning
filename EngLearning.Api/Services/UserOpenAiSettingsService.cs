@@ -10,6 +10,8 @@ namespace EngLearning.Api.Services;
 
 public sealed class UserOpenAiSettingsService
 {
+    private const string OfficialDefaultProviderId = "official-default";
+    private const string SystemDefaultProviderId = "system-default";
     private const string ProtectorPurpose = "EngLearning.Api.UserOpenAiSettings.v1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -34,7 +36,7 @@ public sealed class UserOpenAiSettingsService
     {
         var stored = await GetStoredSettingsAsync(userId, cancellationToken);
         var userOptions = ResolveUserOptions(stored);
-        var effectiveSource = ResolveEffectiveSource(userOptions);
+        var effectiveSource = ResolveEffectiveSource(stored, userOptions);
 
         return new AiSettingsCatalogResponse(
             ToUserResponse(userOptions, stored?.UpdatedAt, ResolveSelectedProviderId(stored, userOptions), ResolveUserProviders(stored, userOptions)),
@@ -74,11 +76,16 @@ public sealed class UserOpenAiSettingsService
         var selectedProviderId = NormalizeProviderId(request.SelectedProviderId)
             ?? NormalizeProviderId(stored?.SelectedProviderId)
             ?? providers[0].Id;
-        if (providers.All(provider => !string.Equals(provider.Id, selectedProviderId, StringComparison.OrdinalIgnoreCase)))
+        if (IsServerManagedProviderId(selectedProviderId))
+        {
+            selectedProviderId = ResolveServerManagedSource(selectedProviderId).Id;
+        }
+        else if (providers.All(provider => !string.Equals(provider.Id, selectedProviderId, StringComparison.OrdinalIgnoreCase)))
         {
             selectedProviderId = providers[0].Id;
         }
-        var userOptions = providers.First(provider => string.Equals(provider.Id, selectedProviderId, StringComparison.OrdinalIgnoreCase)).Options;
+        var userOptions = providers.FirstOrDefault(provider => string.Equals(provider.Id, selectedProviderId, StringComparison.OrdinalIgnoreCase))?.Options
+            ?? providers[0].Options;
 
         var now = DateTimeOffset.UtcNow;
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
@@ -119,10 +126,32 @@ public sealed class UserOpenAiSettingsService
         command.Parameters.AddWithValue("@updatedAt", now.UtcDateTime);
         await command.ExecuteNonQueryAsync(cancellationToken);
 
-        var effectiveSource = ResolveEffectiveSource(userOptions);
+        var effectiveSource = ResolveEffectiveSource(selectedProviderId, userOptions);
         return new AiSettingsCatalogResponse(
             ToUserResponse(userOptions, now, selectedProviderId, providers),
             ToEffectiveResponse(effectiveSource),
+            BuildPresets());
+    }
+
+    public async Task<AiSettingsCatalogResponse> UseSystemAsync(long userId, CancellationToken cancellationToken)
+    {
+        var serverSource = ResolveServerManagedSource();
+        if (!serverSource.IsAvailable)
+        {
+            throw new AppException(StatusCodes.Status400BadRequest, "System AI is not configured on the server.");
+        }
+
+        var stored = await GetStoredSettingsAsync(userId, cancellationToken);
+        var userOptions = ResolveUserOptions(stored);
+        var providers = ResolveUserProviders(stored, userOptions);
+        var selectedProviderId = serverSource.Id;
+        var now = DateTimeOffset.UtcNow;
+
+        await SaveStoredSettingsAsync(userId, userOptions, providers, selectedProviderId, now, cancellationToken);
+
+        return new AiSettingsCatalogResponse(
+            ToUserResponse(userOptions, now, selectedProviderId, providers),
+            ToEffectiveResponse(serverSource),
             BuildPresets());
     }
 
@@ -130,7 +159,7 @@ public sealed class UserOpenAiSettingsService
     {
         var stored = await GetStoredSettingsAsync(userId, cancellationToken);
         var userOptions = ResolveUserOptions(stored);
-        var effectiveSource = ResolveEffectiveSource(userOptions);
+        var effectiveSource = ResolveEffectiveSource(stored, userOptions);
         if (!effectiveSource.IsAvailable)
         {
             throw new AppException(
@@ -173,7 +202,7 @@ public sealed class UserOpenAiSettingsService
             return ("user-personal", "Personal AI", userOptions);
         }
 
-        var effectiveSource = ResolveEffectiveSource(userOptions);
+        var effectiveSource = ResolveEffectiveSource(stored, userOptions);
         if (!effectiveSource.IsAvailable)
         {
             throw new AppException(StatusCodes.Status400BadRequest, "No AI provider is available to test.");
@@ -218,10 +247,49 @@ public sealed class UserOpenAiSettingsService
             new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime("updated_at"), DateTimeKind.Utc)));
     }
 
+    private async Task SaveStoredSettingsAsync(
+        long userId,
+        OpenAiOptions userOptions,
+        IReadOnlyList<UserOpenAiProvider> providers,
+        string selectedProviderId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            INSERT INTO user_openai_settings (
+                user_id, api_key_protected, base_url, model, api_format, endpoint_path,
+                max_tokens, temperature, use_json_response_format, selected_provider_id, providers_json, created_at, updated_at)
+            VALUES (
+                @userId, @apiKeyProtected, @baseUrl, @model, @apiFormat, @endpointPath,
+                @maxTokens, @temperature, @useJsonResponseFormat, @selectedProviderId, @providersJson, @createdAt, @updatedAt)
+            ON DUPLICATE KEY UPDATE
+                selected_provider_id = VALUES(selected_provider_id),
+                providers_json = VALUES(providers_json),
+                updated_at = VALUES(updated_at)
+            """,
+            connection);
+        command.Parameters.AddWithValue("@userId", userId);
+        command.Parameters.AddWithValue("@apiKeyProtected", string.IsNullOrWhiteSpace(userOptions.ApiKey) ? DBNull.Value : Protect(userOptions.ApiKey));
+        command.Parameters.AddWithValue("@baseUrl", userOptions.BaseUrl);
+        command.Parameters.AddWithValue("@model", userOptions.Model);
+        command.Parameters.AddWithValue("@apiFormat", userOptions.ApiFormat);
+        command.Parameters.AddWithValue("@endpointPath", string.IsNullOrWhiteSpace(userOptions.EndpointPath) ? DBNull.Value : userOptions.EndpointPath);
+        command.Parameters.AddWithValue("@maxTokens", userOptions.MaxTokens);
+        command.Parameters.AddWithValue("@temperature", userOptions.Temperature);
+        command.Parameters.AddWithValue("@useJsonResponseFormat", userOptions.UseJsonResponseFormat);
+        command.Parameters.AddWithValue("@selectedProviderId", selectedProviderId);
+        command.Parameters.AddWithValue("@providersJson", SerializeProviders(providers));
+        command.Parameters.AddWithValue("@createdAt", now.UtcDateTime);
+        command.Parameters.AddWithValue("@updatedAt", now.UtcDateTime);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     private OpenAiOptions ResolveUserOptions(StoredUserOpenAiSettings? stored)
     {
         var fallbackOptions = stored is null
-            ? ResolveSystemDefaultOptions()
+            ? ResolveDefaultPersonalOptions()
             : ResolveStoredUserOptions(stored);
         var providers = ResolveUserProviders(stored, fallbackOptions);
         var selectedProviderId = ResolveSelectedProviderId(stored, fallbackOptions);
@@ -260,6 +328,11 @@ public sealed class UserOpenAiSettingsService
     {
         var providers = ResolveUserProviders(stored, legacyOptions);
         var selectedProviderId = NormalizeProviderId(stored?.SelectedProviderId);
+        if (IsServerManagedProviderId(selectedProviderId))
+        {
+            return selectedProviderId!;
+        }
+
         if (!string.IsNullOrWhiteSpace(selectedProviderId)
             && providers.Any(provider => string.Equals(provider.Id, selectedProviderId, StringComparison.OrdinalIgnoreCase)))
         {
@@ -272,6 +345,22 @@ public sealed class UserOpenAiSettingsService
     private static UserOpenAiProvider CreateDefaultUserProvider(OpenAiOptions options)
     {
         return new UserOpenAiProvider("default", "Personal AI 1", options.Clone());
+    }
+
+    private static OpenAiOptions ResolveDefaultPersonalOptions()
+    {
+        return new OpenAiOptions
+        {
+            ApiKey = string.Empty,
+            BaseUrl = "https://api.openai.com",
+            Model = "gpt-4.1",
+            ApiFormat = "Responses",
+            EndpointPath = string.Empty,
+            MaxTokens = 1200,
+            Temperature = 0.7,
+            UseJsonResponseFormat = false,
+            TimeoutSeconds = 120
+        };
     }
 
     private OpenAiOptions ResolveSystemDefaultOptions()
@@ -306,8 +395,18 @@ public sealed class UserOpenAiSettingsService
         };
     }
 
-    private EffectiveAiSource ResolveEffectiveSource(OpenAiOptions userOptions)
+    private EffectiveAiSource ResolveEffectiveSource(StoredUserOpenAiSettings? stored, OpenAiOptions userOptions)
     {
+        return ResolveEffectiveSource(ResolveSelectedProviderId(stored, userOptions), userOptions);
+    }
+
+    private EffectiveAiSource ResolveEffectiveSource(string? selectedProviderId, OpenAiOptions userOptions)
+    {
+        if (IsServerManagedProviderId(selectedProviderId))
+        {
+            return ResolveServerManagedSource(selectedProviderId);
+        }
+
         if (HasApiKey(userOptions.ApiKey))
         {
             return new EffectiveAiSource(
@@ -318,22 +417,51 @@ public sealed class UserOpenAiSettingsService
                 userOptions);
         }
 
+        var serverSource = ResolveServerManagedSource();
+        if (serverSource.IsAvailable)
+        {
+            return serverSource;
+        }
+
         var officialOptions = ResolveOfficialDefaultOptions();
+        return new EffectiveAiSource(
+            "none",
+            "No available AI",
+            false,
+            false,
+            officialOptions);
+    }
+
+    private EffectiveAiSource ResolveServerManagedSource(string? preferredProviderId = null)
+    {
+        var officialOptions = ResolveOfficialDefaultOptions();
+        var systemOptions = ResolveSystemDefaultOptions();
+
+        if (string.Equals(preferredProviderId, SystemDefaultProviderId, StringComparison.OrdinalIgnoreCase)
+            && HasApiKey(systemOptions.ApiKey))
+        {
+            return new EffectiveAiSource(
+                SystemDefaultProviderId,
+                "System Default AI",
+                true,
+                true,
+                systemOptions);
+        }
+
         if (HasApiKey(officialOptions.ApiKey))
         {
             return new EffectiveAiSource(
-                "official-default",
+                OfficialDefaultProviderId,
                 "Official Default AI",
                 true,
                 true,
                 officialOptions);
         }
 
-        var systemOptions = ResolveSystemDefaultOptions();
         if (HasApiKey(systemOptions.ApiKey))
         {
             return new EffectiveAiSource(
-                "system-default",
+                SystemDefaultProviderId,
                 "System Default AI",
                 true,
                 true,
@@ -391,15 +519,19 @@ public sealed class UserOpenAiSettingsService
 
     private static EffectiveAiSettingsResponse ToEffectiveResponse(EffectiveAiSource source)
     {
+        var baseUrl = source.UsesServerManagedApiKey ? null : source.Options.BaseUrl;
+        var apiFormat = source.UsesServerManagedApiKey ? null : source.Options.ApiFormat;
+        var endpointPath = source.UsesServerManagedApiKey ? null : source.Options.EndpointPath;
+
         return new EffectiveAiSettingsResponse(
             source.IsAvailable,
             source.Id,
             source.Name,
             source.UsesServerManagedApiKey,
-            source.Options.BaseUrl,
+            baseUrl,
             source.Options.Model,
-            source.Options.ApiFormat,
-            source.Options.EndpointPath,
+            apiFormat,
+            endpointPath,
             source.Options.MaxTokens,
             source.Options.Temperature,
             source.Options.UseJsonResponseFormat,
@@ -414,9 +546,9 @@ public sealed class UserOpenAiSettingsService
         var presets = new List<AiSettingsPresetResponse>
         {
             ToPreset(
-                "official-default",
+                OfficialDefaultProviderId,
                 "Official Default AI",
-                "Server-managed shared AI. It works for users without a personal API key when the server key is configured.",
+                "Server-managed shared AI. The URL and key stay on the server.",
                 officialOptions,
                 HasApiKey(officialOptions.ApiKey),
                 true)
@@ -426,9 +558,9 @@ public sealed class UserOpenAiSettingsService
         {
             presets.Add(
                 ToPreset(
-                    "system-default",
-                    "System Default Template",
-                    "Compatibility template derived from the OpenAI section. You can copy it into your personal settings.",
+                    SystemDefaultProviderId,
+                    "System Default AI",
+                    "Server-managed fallback AI. The URL and key stay on the server.",
                     systemOptions,
                     HasApiKey(systemOptions.ApiKey),
                     true));
@@ -451,10 +583,7 @@ public sealed class UserOpenAiSettingsService
             description,
             isAvailable,
             usesServerManagedApiKey,
-            options.BaseUrl,
             options.Model,
-            options.ApiFormat,
-            options.EndpointPath,
             options.MaxTokens,
             options.Temperature,
             options.UseJsonResponseFormat,
@@ -668,6 +797,12 @@ public sealed class UserOpenAiSettingsService
     private static bool HasApiKey(string? value)
     {
         return !string.IsNullOrWhiteSpace(value);
+    }
+
+    private static bool IsServerManagedProviderId(string? value)
+    {
+        return string.Equals(value, OfficialDefaultProviderId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, SystemDefaultProviderId, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool HasSameProviderShape(OpenAiOptions left, OpenAiOptions right)

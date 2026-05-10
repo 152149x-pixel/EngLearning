@@ -73,6 +73,22 @@ public static class WritingPracticeEndpoints
         })
         .WithSummary("Submit an essay, score it, and mark errors");
 
+        group.MapDelete("/{writingId:long}", async (
+            HttpContext httpContext,
+            long writingId,
+            WritingPracticeService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            await service.DeleteAsync(user.Id, writingId, cancellationToken);
+            return Results.NoContent();
+        })
+        .WithSummary("Delete a generated writing practice");
+
         return endpoints;
     }
 }

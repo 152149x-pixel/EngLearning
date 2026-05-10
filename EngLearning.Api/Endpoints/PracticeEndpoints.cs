@@ -56,6 +56,18 @@ public static class PracticeEndpoints
         })
         .WithSummary("Submit a practice, score it, and return explanations");
 
+        group.MapDelete("/{practiceId:long}", async (HttpContext httpContext, long practiceId, AiPracticeService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            await service.DeleteAsync(user.Id, practiceId, cancellationToken);
+            return Results.NoContent();
+        })
+        .WithSummary("Delete a generated practice");
+
         group.MapGet("/current-affairs/today", async (HttpContext httpContext, CurrentAffairsReadingService service, CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out _))

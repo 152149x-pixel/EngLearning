@@ -1,16 +1,11 @@
-<template>
+﻿<template>
   <div class="settings-page">
     <header class="page-header">
       <div>
-        <h1>设置</h1>
-        <p>在这里管理 AI 与 TTS。保存后，学习页、练习页、听力页都会使用这里的生效配置。</p>
+        <h1>模型与语音设置</h1>
+        <p>文本生成和 TTS 都由后端调用外部服务；前端只使用当前登录凭证访问本系统接口。</p>
       </div>
-      <button
-        type="button"
-        class="secondary-btn"
-        :disabled="loading || aiSaving || speechSaving"
-        @click="loadAll"
-      >
+      <button type="button" class="secondary-btn" :disabled="loading || aiSaving || speechSaving" @click="loadAll">
         {{ loading ? '刷新中...' : '刷新设置' }}
       </button>
     </header>
@@ -23,356 +18,249 @@
         {{ aiLoadError }}
       </div>
 
-      <template v-else>
-        <section v-if="speechCatalog" class="section-stack">
-          <div class="section-head">
-            <div>
-              <h2>语音设置</h2>
-              <p>保留原有 Mimo TTS，同时支持新的 Qwen TTS。这里的设置会影响朗读、发音和缓存复用。</p>
+      <section v-if="speechCatalog" class="section-stack">
+        <div class="section-head">
+          <div>
+            <h2>TTS 语音设置</h2>
+            <p>选择后端已配置的语音服务和音色。服务 URL 与 Key 只保存在后端。</p>
+          </div>
+        </div>
+
+        <div class="summary-grid">
+          <article class="summary-card">
+            <div class="summary-label">当前 TTS</div>
+            <div class="summary-value">
+              {{ speechCatalog.effectiveSettings.isAvailable ? speechCatalog.effectiveSettings.providerName : '不可用' }}
             </div>
-          </div>
+            <p class="summary-note">{{ speechCatalog.effectiveSettings.model }} / {{ speechCatalog.effectiveSettings.responseFormat }}</p>
+          </article>
+          <article class="summary-card">
+            <div class="summary-label">当前音色</div>
+            <div class="summary-value">{{ speechCatalog.effectiveSettings.voice || '未设置' }}</div>
+            <p class="summary-note">男声 {{ speechCatalog.effectiveSettings.maleVoice || '-' }} / 女声 {{ speechCatalog.effectiveSettings.femaleVoice || '-' }}</p>
+          </article>
+          <article class="summary-card">
+            <div class="summary-label">上次保存</div>
+            <div class="summary-value small">{{ formatDate(speechCatalog.userSettings.updatedAt) }}</div>
+          </article>
+        </div>
 
-          <div class="summary-grid">
-            <article class="summary-card">
-              <div class="summary-label">当前生效 TTS</div>
-              <div class="summary-value">
-                {{ speechCatalog.effectiveSettings.isAvailable ? speechCatalog.effectiveSettings.providerName : '不可用' }}
+        <div class="panel">
+          <div v-if="speechLoadError" class="feedback error">{{ speechLoadError }}</div>
+          <form class="settings-form" @submit.prevent="saveSpeechSettings">
+            <div class="field-grid">
+              <label class="field">
+                <span>TTS 提供者</span>
+                <select v-model="speechForm.providerId" required>
+                  <option v-for="provider in speechCatalog.providers" :key="provider.id" :value="provider.id" :disabled="!provider.isAvailable">
+                    {{ provider.name }}{{ provider.isAvailable ? '' : '（不可用）' }}
+                  </option>
+                </select>
+              </label>
+              <label class="field">
+                <span>速度</span>
+                <input v-model.number="speechForm.speed" type="number" min="0.5" max="2" step="0.05">
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <button type="button" class="voice-slot" :class="{ active: selectedVoiceSlot === 'voice' }" @click="selectedVoiceSlot = 'voice'">
+                <span class="voice-slot-name">默认音色</span>
+                <span class="selected-voice">{{ voiceDisplayName(speechForm.voice) }}</span>
+              </button>
+              <button type="button" class="voice-slot" :class="{ active: selectedVoiceSlot === 'maleVoice' }" @click="selectedVoiceSlot = 'maleVoice'">
+                <span class="voice-slot-name">男声</span>
+                <span class="selected-voice">{{ voiceDisplayName(speechForm.maleVoice) }}</span>
+              </button>
+              <button type="button" class="voice-slot" :class="{ active: selectedVoiceSlot === 'femaleVoice' }" @click="selectedVoiceSlot = 'femaleVoice'">
+                <span class="voice-slot-name">女声</span>
+                <span class="selected-voice">{{ voiceDisplayName(speechForm.femaleVoice) }}</span>
+              </button>
+            </div>
+
+            <div v-if="selectedSpeechProvider" class="provider-meta">
+              <div><strong>说明：</strong>{{ selectedSpeechProvider.description || '无' }}</div>
+              <div><strong>模型：</strong>{{ selectedSpeechProvider.model }}</div>
+              <div><strong>默认音色：</strong>{{ selectedSpeechProvider.defaultVoice || '无' }}</div>
+            </div>
+
+            <div v-if="selectedSpeechProvider?.voices.length" class="voice-list">
+              <div v-for="voice in selectedSpeechProvider.voices" :key="voice.id" class="voice-option" :class="{ active: isVoiceAssigned(voice.id), selected: currentVoiceSlotValue === voice.id }" @click="assignSelectedVoice(voice.id)">
+                <button type="button" class="voice-choice">
+                  <span class="voice-chip">{{ voice.name }}<span v-if="voice.gender"> / {{ voice.gender }}</span></span>
+                </button>
+                <button v-if="voice.previewUrl" type="button" class="preview-btn" title="试听" aria-label="试听" @click.stop="playVoicePreview(voice.previewUrl)">
+                  <Volume2 :size="16" />
+                </button>
               </div>
-              <p class="summary-note">
-                {{ speechCatalog.effectiveSettings.model }} / {{ speechCatalog.effectiveSettings.responseFormat }}
-              </p>
-            </article>
+            </div>
 
-            <article class="summary-card">
-              <div class="summary-label">当前音色</div>
-              <div class="summary-value">{{ speechCatalog.effectiveSettings.voice || '未设置' }}</div>
-              <p class="summary-note">同一 provider 与同一音色命中缓存时，会直接复用之前生成的音频文件。</p>
-            </article>
+            <div v-if="speechSuccessMessage" class="feedback success">{{ speechSuccessMessage }}</div>
+            <div v-if="speechError" class="feedback error">{{ speechError }}</div>
+            <div class="form-actions">
+              <button type="button" class="secondary-btn" :disabled="speechSaving" @click="resetSpeechForm">重置</button>
+              <button type="submit" class="primary-btn" :disabled="speechSaving || !speechCatalog.providers.length">
+                {{ speechSaving ? '保存中...' : '保存语音设置' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
 
-            <article class="summary-card">
-              <div class="summary-label">最近保存时间</div>
-              <div class="summary-value small">{{ formatDate(speechCatalog.userSettings.updatedAt) }}</div>
-              <p class="summary-note">不同 provider 会按各自目录保存音频，不会互相覆盖。</p>
-            </article>
+      <section v-if="aiCatalog" class="section-stack">
+        <div class="section-head">
+          <div>
+            <h2>AI 设置</h2>
+            <p>系统大模型的 URL 和 Key 不在前端展示，也不能在前端修改。个人配置只用于用户自己的 API。</p>
+          </div>
+        </div>
+
+        <div class="summary-grid">
+          <article class="summary-card">
+            <div class="summary-label">当前 AI</div>
+            <div class="summary-value">{{ aiCatalog.effectiveSettings.isAvailable ? aiCatalog.effectiveSettings.sourceName : '不可用' }}</div>
+            <p class="summary-note">
+              {{ aiCatalog.effectiveSettings.usesServerManagedApiKey ? '系统大模型' : `${aiCatalog.effectiveSettings.model} / ${aiCatalog.effectiveSettings.baseUrl || ''}` }}
+            </p>
+          </article>
+          <article class="summary-card">
+            <div class="summary-label">个人配置</div>
+            <div class="summary-value">{{ selectedAiProvider?.name || '未选择' }}</div>
+            <p class="summary-note">{{ selectedAiProviderHasKey ? '已配置个人 Key' : '未配置个人 Key' }}</p>
+          </article>
+          <article class="summary-card">
+            <div class="summary-label">上次保存</div>
+            <div class="summary-value small">{{ formatDate(aiCatalog.userSettings.updatedAt) }}</div>
+            <p class="summary-note">{{ usingSystemAi ? '当前使用后端托管配置' : '当前使用个人配置或自动回退' }}</p>
+          </article>
+        </div>
+
+        <div class="panel">
+          <div v-if="aiLoadError" class="feedback error">{{ aiLoadError }}</div>
+
+          <div class="system-ai-card">
+            <div>
+              <h3>系统大模型</h3>
+              <p>点击后自动切换到后端托管的大模型，前端不会显示或保存系统 URL 和 Key。</p>
+            </div>
+            <button type="button" class="primary-btn" :disabled="aiSaving || !systemAiAvailable" @click="useSystemAi">
+              {{ usingSystemAi ? '正在使用系统大模型' : '使用系统大模型' }}
+            </button>
           </div>
 
-          <div class="panel">
-            <div v-if="speechLoadError" class="feedback error">{{ speechLoadError }}</div>
+          <form class="settings-form" @submit.prevent="saveAiSettings">
+            <div class="multi-provider-panel">
+              <div class="multi-provider-head">
+                <div>
+                  <h3>个人 OpenAI 兼容配置</h3>
+                  <p>这里保存的是用户自己的 URL、Key 和 Model；系统内置配置不在这里编辑。</p>
+                </div>
+                <button type="button" class="secondary-btn" @click="addAiProvider">添加一套</button>
+              </div>
 
-            <form class="settings-form" @submit.prevent="saveSpeechSettings">
-              <div class="field-grid">
-                <label class="field">
-                  <span>TTS 提供者</span>
-                  <select v-model="speechForm.providerId" required>
-                    <option
-                      v-for="provider in speechCatalog.providers"
-                      :key="provider.id"
-                      :value="provider.id"
-                      :disabled="!provider.isAvailable"
-                    >
-                      {{ provider.name }}{{ provider.isAvailable ? '' : '（不可用）' }}
-                    </option>
-                  </select>
+              <div class="provider-tabs">
+                <button v-for="provider in aiProviders" :key="provider.id" type="button" class="voice-chip" :class="{ active: provider.id === selectedAiProviderId }" @click="selectAiProvider(provider.id)">
+                  {{ provider.name || provider.id }}
+                </button>
+              </div>
+
+              <div v-if="selectedAiProvider" class="provider-editor">
+                <div class="field-grid">
+                  <label class="field">
+                    <span>名称</span>
+                    <input v-model="selectedAiProvider.name" type="text" required>
+                  </label>
+                  <label class="field">
+                    <span>API Key</span>
+                    <input v-model="selectedAiProvider.apiKey" type="password" autocomplete="off" :placeholder="selectedAiProvider.maskedApiKey || 'sk-...'">
+                    <small v-if="selectedAiProvider.maskedApiKey">已保存：{{ selectedAiProvider.maskedApiKey }}</small>
+                  </label>
+                </div>
+
+                <label class="field checkbox-field">
+                  <input v-model="selectedAiProvider.clearApiKey" type="checkbox">
+                  <span>清除已保存的个人 API Key</span>
                 </label>
 
-                <div class="field">
-                  <span>Voice</span>
-                  <button
-                    type="button"
-                    class="voice-slot"
-                    :class="{ active: selectedVoiceSlot === 'voice' }"
-                    @click="selectedVoiceSlot = 'voice'"
-                  >
-                    <span class="voice-slot-name">Voice</span>
-                    <span class="selected-voice">{{ voiceDisplayName(speechForm.voice) }}</span>
-                  </button>
+                <div class="field-grid">
+                  <label class="field">
+                    <span>Base URL</span>
+                    <input v-model="selectedAiProvider.baseUrl" type="url" required>
+                  </label>
+                  <label class="field">
+                    <span>Model</span>
+                    <input v-model="selectedAiProvider.model" type="text" required>
+                  </label>
                 </div>
 
-                <div class="field">
-                  <span>Male Voice</span>
-                  <button
-                    type="button"
-                    class="voice-slot"
-                    :class="{ active: selectedVoiceSlot === 'maleVoice' }"
-                    @click="selectedVoiceSlot = 'maleVoice'"
-                  >
-                    <span class="voice-slot-name">Male Voice</span>
-                    <span class="selected-voice">{{ voiceDisplayName(speechForm.maleVoice) }}</span>
-                  </button>
+                <div class="field-grid">
+                  <label class="field">
+                    <span>API Format</span>
+                    <select v-model="selectedAiProvider.apiFormat">
+                      <option value="Responses">Responses</option>
+                      <option value="ChatCompletions">ChatCompletions</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Endpoint Path</span>
+                    <input v-model="selectedAiProvider.endpointPath" type="text" placeholder="/v1/chat/completions">
+                  </label>
                 </div>
 
-                <div class="field">
-                  <span>Female Voice</span>
-                  <button
-                    type="button"
-                    class="voice-slot"
-                    :class="{ active: selectedVoiceSlot === 'femaleVoice' }"
-                    @click="selectedVoiceSlot = 'femaleVoice'"
-                  >
-                    <span class="voice-slot-name">Female Voice</span>
-                    <span class="selected-voice">{{ voiceDisplayName(speechForm.femaleVoice) }}</span>
-                  </button>
+                <div class="field-grid">
+                  <label class="field">
+                    <span>Max Tokens</span>
+                    <input v-model.number="selectedAiProvider.maxTokens" type="number" min="200" max="25600" required>
+                  </label>
+                  <label class="field">
+                    <span>Temperature</span>
+                    <input v-model.number="selectedAiProvider.temperature" type="number" min="0" max="2" step="0.1" required>
+                  </label>
+                  <label class="field">
+                    <span>Timeout Seconds</span>
+                    <input v-model.number="selectedAiProvider.timeoutSeconds" type="number" min="120" max="600" required>
+                  </label>
                 </div>
-                <label class="field">
-                  <span>Speed</span>
-                  <input v-model.number="speechForm.speed" type="number" min="0.5" max="2" step="0.05">
+
+                <label class="field checkbox-field">
+                  <input v-model="selectedAiProvider.useJsonResponseFormat" type="checkbox">
+                  <span>使用 JSON Response Format</span>
                 </label>
-              </div>
 
-              <div v-if="selectedSpeechProvider" class="provider-meta">
-                <div><strong>说明：</strong>{{ selectedSpeechProvider.description || '无' }}</div>
-                <div><strong>模型：</strong>{{ selectedSpeechProvider.model }}</div>
-                <div><strong>默认音色：</strong>{{ selectedSpeechProvider.defaultVoice || '无' }}</div>
-              </div>
-
-              <div v-if="selectedSpeechProvider?.voices.length" class="voice-list">
-                <div
-                  v-for="voice in selectedSpeechProvider.voices"
-                  :key="voice.id"
-                  class="voice-option"
-                  :class="{ active: isVoiceAssigned(voice.id), selected: currentVoiceSlotValue === voice.id }"
-                  @click="assignSelectedVoice(voice.id)"
-                >
-                  <button type="button" class="voice-choice">
-                    <span class="voice-chip">
-                      {{ voice.name }}<span v-if="voice.gender"> / {{ voice.gender }}</span>
-                    </span>
-                  </button>
-                  <button
-                    v-if="voice.previewUrl"
-                    type="button"
-                    class="preview-btn"
-                    title="Preview"
-                    aria-label="Preview"
-                    @click.stop="playVoicePreview(voice.previewUrl)"
-                  >
-                    <Volume2 :size="16" />
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="speechSuccessMessage" class="feedback success">{{ speechSuccessMessage }}</div>
-              <div v-if="speechError" class="feedback error">{{ speechError }}</div>
-
-              <div class="form-actions">
-                <button type="button" class="secondary-btn" :disabled="speechSaving" @click="resetSpeechForm">
-                  重置
-                </button>
-                <button type="submit" class="primary-btn" :disabled="speechSaving || !speechCatalog.providers.length">
-                  {{ speechSaving ? '保存中...' : '保存语音设置' }}
-                </button>
-              </div>
-            </form>
-          </div>
-        </section>
-
-        <section v-if="aiCatalog" class="section-stack">
-          <div class="section-head">
-            <div>
-              <h2>AI 设置</h2>
-              <p>可以保存多套 OpenAI 兼容配置，每套都支持不同的 URL、Key、Model，并选择其中一套作为当前个人配置。</p>
-            </div>
-          </div>
-
-          <div class="summary-grid">
-            <article class="summary-card">
-              <div class="summary-label">当前生效 AI</div>
-              <div class="summary-value">
-                {{ aiCatalog.effectiveSettings.isAvailable ? aiCatalog.effectiveSettings.sourceName : '不可用' }}
-              </div>
-              <p class="summary-note">
-                {{ aiCatalog.effectiveSettings.model }} / {{ aiCatalog.effectiveSettings.baseUrl }}
-              </p>
-            </article>
-
-            <article class="summary-card">
-              <div class="summary-label">当前个人配置</div>
-              <div class="summary-value">{{ selectedAiProvider?.name || '未选择' }}</div>
-              <p class="summary-note">
-                {{ selectedAiProviderHasKey ? `已配置 Key：${selectedAiProviderMaskedKey}` : '当前个人配置未保存 Key，将回退到服务端默认 AI。' }}
-              </p>
-            </article>
-
-            <article class="summary-card">
-              <div class="summary-label">最近保存时间</div>
-              <div class="summary-value small">{{ formatDate(aiCatalog.userSettings.updatedAt) }}</div>
-              <p class="summary-note">
-                {{ aiCatalog.effectiveSettings.usesServerManagedApiKey ? '当前生效的是服务端托管密钥。' : '当前生效的是个人 AI 配置。' }}
-              </p>
-            </article>
-          </div>
-
-          <div class="panel">
-            <div v-if="aiLoadError" class="feedback error">{{ aiLoadError }}</div>
-
-            <div v-if="aiCatalog.presets.length" class="preset-grid">
-              <article v-for="preset in aiCatalog.presets" :key="preset.id" class="preset-card">
-                <div class="preset-top">
-                  <div>
-                    <h3>{{ preset.name }}</h3>
-                    <p>{{ preset.description }}</p>
-                  </div>
-                  <button type="button" class="secondary-btn" @click="applyAiPreset(preset)">套用</button>
+                <div class="provider-meta">
+                  <div><strong>当前选择：</strong>{{ selectedAiProvider.id === aiCatalog.userSettings.selectedProviderId ? '已选为个人配置' : '尚未保存为当前个人配置' }}</div>
+                  <div><strong>Key 状态：</strong>{{ selectedAiProviderHasKey ? '已配置' : '未配置' }}</div>
                 </div>
 
-                <dl class="preset-meta">
-                  <div>
-                    <dt>状态</dt>
-                    <dd>{{ preset.isAvailable ? '可直接使用' : '仅作模板' }}</dd>
-                  </div>
-                  <div>
-                    <dt>Base URL</dt>
-                    <dd>{{ preset.baseUrl }}</dd>
-                  </div>
-                  <div>
-                    <dt>Model</dt>
-                    <dd>{{ preset.model }}</dd>
-                  </div>
-                </dl>
-              </article>
+                <div class="form-actions">
+                  <button type="button" class="secondary-btn" :disabled="testingAi" @click="testSelectedAiProvider">
+                    {{ testingAi ? '测试中...' : '测试当前个人模型' }}
+                  </button>
+                  <button v-if="aiProviders.length > 1" type="button" class="secondary-btn" @click="removeAiProvider(selectedAiProvider.id)">
+                    删除这套配置
+                  </button>
+                </div>
+
+                <div v-if="aiTestResult" class="feedback" :class="aiTestResult.success ? 'success' : 'error'">
+                  <strong>{{ aiTestResult.success ? '模型测试成功' : '模型测试失败' }}</strong>
+                  <p>{{ aiTestResult.sourceName }} / {{ aiTestResult.model }} / {{ aiTestResult.elapsedMilliseconds }} ms</p>
+                  <p v-if="aiTestResult.output">{{ aiTestResult.output }}</p>
+                  <p v-if="aiTestResult.error">{{ aiTestResult.error }}</p>
+                </div>
+              </div>
             </div>
 
-            <form class="settings-form" @submit.prevent="saveAiSettings">
-              <div class="multi-provider-panel">
-                <div class="multi-provider-head">
-                  <div>
-                    <h3>OpenAI API 配置</h3>
-                    <p>每一套配置都单独保存 URL、Key、Model 等参数，保存时以当前选中的这一套作为生效个人配置。</p>
-                  </div>
-                  <button type="button" class="secondary-btn" @click="addAiProvider">添加一套</button>
-                </div>
-
-                <div class="provider-tabs">
-                  <button
-                    v-for="provider in aiProviders"
-                    :key="provider.id"
-                    type="button"
-                    class="voice-chip"
-                    :class="{ active: provider.id === selectedAiProviderId }"
-                    @click="selectAiProvider(provider.id)"
-                  >
-                    {{ provider.name || provider.id }}
-                  </button>
-                </div>
-
-                <div v-if="selectedAiProvider" class="provider-editor">
-                  <div class="field-grid">
-                    <label class="field">
-                      <span>名称</span>
-                      <input v-model="selectedAiProvider.name" type="text" required>
-                    </label>
-
-                    <label class="field">
-                      <span>API Key</span>
-                      <input
-                        v-model="selectedAiProvider.apiKey"
-                        type="password"
-                        autocomplete="off"
-                        :placeholder="selectedAiProvider.maskedApiKey || 'sk-...'"
-                      >
-                      <small v-if="selectedAiProvider.maskedApiKey">已保存：{{ selectedAiProvider.maskedApiKey }}</small>
-                    </label>
-                  </div>
-
-                  <label class="field checkbox-field">
-                    <input v-model="selectedAiProvider.clearApiKey" type="checkbox">
-                    <span>清空这一套 API Key</span>
-                  </label>
-
-                  <div class="field-grid">
-                    <label class="field">
-                      <span>Base URL</span>
-                      <input v-model="selectedAiProvider.baseUrl" type="url" required>
-                    </label>
-
-                    <label class="field">
-                      <span>Model</span>
-                      <input v-model="selectedAiProvider.model" type="text" required>
-                    </label>
-                  </div>
-
-                  <div class="field-grid">
-                    <label class="field">
-                      <span>API Format</span>
-                      <select v-model="selectedAiProvider.apiFormat">
-                        <option value="Responses">Responses</option>
-                        <option value="ChatCompletions">ChatCompletions</option>
-                      </select>
-                    </label>
-
-                    <label class="field">
-                      <span>Endpoint Path</span>
-                      <input v-model="selectedAiProvider.endpointPath" type="text" placeholder="/v1/chat/completions">
-                    </label>
-                  </div>
-
-                  <div class="field-grid">
-                    <label class="field">
-                      <span>Max Tokens</span>
-                      <input v-model.number="selectedAiProvider.maxTokens" type="number" min="200" max="25600" required>
-                    </label>
-
-                    <label class="field">
-                      <span>Temperature</span>
-                      <input v-model.number="selectedAiProvider.temperature" type="number" min="0" max="2" step="0.1" required>
-                    </label>
-                  </div>
-
-                  <div class="field-grid">
-                    <label class="field">
-                      <span>Timeout Seconds</span>
-                      <input v-model.number="selectedAiProvider.timeoutSeconds" type="number" min="5" max="600" required>
-                    </label>
-                  </div>
-
-                  <label class="field checkbox-field">
-                    <input v-model="selectedAiProvider.useJsonResponseFormat" type="checkbox">
-                    <span>使用 JSON Response Format</span>
-                  </label>
-
-                  <div class="provider-meta">
-                    <div><strong>当前套用到：</strong>{{ selectedAiProvider.id === aiCatalog.userSettings.selectedProviderId ? '当前生效个人配置' : '待保存后生效' }}</div>
-                    <div><strong>当前 Key 状态：</strong>{{ selectedAiProviderHasKey ? '已配置' : '未配置' }}</div>
-                  </div>
-
-                  <div class="form-actions">
-                    <button type="button" class="secondary-btn" :disabled="testingAi" @click="testSelectedAiProvider">
-                      {{ testingAi ? '测试中...' : '测试当前模型' }}
-                    </button>
-                    <button
-                      v-if="aiProviders.length > 1"
-                      type="button"
-                      class="secondary-btn"
-                      @click="removeAiProvider(selectedAiProvider.id)"
-                    >
-                      删除这套配置
-                    </button>
-                  </div>
-
-                  <div v-if="aiTestResult" class="feedback" :class="aiTestResult.success ? 'success' : 'error'">
-                    <strong>{{ aiTestResult.success ? '模型测试成功' : '模型测试失败' }}</strong>
-                    <p>{{ aiTestResult.sourceName }} / {{ aiTestResult.model }} / {{ aiTestResult.elapsedMilliseconds }} ms</p>
-                    <p v-if="aiTestResult.output">{{ aiTestResult.output }}</p>
-                    <p v-if="aiTestResult.error">{{ aiTestResult.error }}</p>
-                  </div>
-                </div>
-              </div>
-
-              <div v-if="aiSuccessMessage" class="feedback success">{{ aiSuccessMessage }}</div>
-              <div v-if="aiError" class="feedback error">{{ aiError }}</div>
-
-              <div class="form-actions">
-                <button type="button" class="secondary-btn" :disabled="aiSaving" @click="resetAiForm">
-                  重置
-                </button>
-                <button type="submit" class="primary-btn" :disabled="aiSaving || !selectedAiProvider">
-                  {{ aiSaving ? '保存中...' : '保存 AI 设置' }}
-                </button>
-              </div>
-            </form>
-          </div>
-        </section>
-      </template>
+            <div v-if="aiSuccessMessage" class="feedback success">{{ aiSuccessMessage }}</div>
+            <div v-if="aiError" class="feedback error">{{ aiError }}</div>
+            <div class="form-actions">
+              <button type="button" class="secondary-btn" :disabled="aiSaving" @click="resetAiForm">重置</button>
+              <button type="submit" class="primary-btn" :disabled="aiSaving || !selectedAiProvider">
+                {{ aiSaving ? '保存中...' : '保存个人 AI 配置' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
     </template>
   </div>
 </template>
@@ -383,15 +271,14 @@ import { Volume2 } from 'lucide-vue-next'
 import api from '../api/client'
 import type {
   AiSettingsCatalogResponse,
-  AiSettingsPreset,
   SaveUserAiProviderRequest,
   SaveUserAiSettingsRequest,
   SaveUserSpeechSettingsRequest,
   SpeechProviderOption,
   SpeechSettingsCatalogResponse,
   TestAiModelResponse,
-  UserAiSettings,
   UserAiProvider,
+  UserAiSettings,
 } from '../types/api'
 
 interface AiProviderFormState {
@@ -445,7 +332,6 @@ const speechForm = reactive<SpeechFormState>({
 })
 
 const selectedVoiceSlot = ref<SpeechVoiceSlot>('voice')
-
 const aiProviders = ref<AiProviderFormState[]>([])
 const selectedAiProviderId = ref('default')
 
@@ -454,6 +340,37 @@ const selectedSpeechProvider = computed<SpeechProviderOption | null>(() => {
 })
 
 const currentVoiceSlotValue = computed(() => speechForm[selectedVoiceSlot.value])
+
+const selectedAiProvider = computed<AiProviderFormState | null>(() => {
+  return aiProviders.value.find((provider) => provider.id === selectedAiProviderId.value) ?? aiProviders.value[0] ?? null
+})
+
+const selectedAiProviderHasKey = computed(() => {
+  const provider = selectedAiProvider.value
+  return Boolean(provider && (provider.apiKey.trim() || provider.maskedApiKey))
+})
+
+const usingSystemAi = computed(() => aiCatalog.value?.effectiveSettings.usesServerManagedApiKey === true)
+const systemAiAvailable = computed(() => aiCatalog.value?.presets.some((preset) => preset.usesServerManagedApiKey && preset.isAvailable) === true)
+
+watch(
+  () => speechForm.providerId,
+  (nextProviderId, previousProviderId) => {
+    if (!nextProviderId || !speechCatalog.value) {
+      return
+    }
+
+    const provider = speechCatalog.value.providers.find((item) => item.id === nextProviderId)
+    if (!provider) {
+      return
+    }
+
+    const knownVoiceIds = new Set(provider.voices.map((voice) => voice.id))
+    if (!speechForm.voice || previousProviderId !== nextProviderId || (knownVoiceIds.size > 0 && !knownVoiceIds.has(speechForm.voice))) {
+      speechForm.voice = provider.defaultVoice || provider.voices[0]?.id || speechForm.voice
+    }
+  },
+)
 
 const assignSelectedVoice = (voiceId: string) => {
   speechForm[selectedVoiceSlot.value] = voiceId
@@ -471,49 +388,8 @@ const voiceDisplayName = (voiceId: string) => {
   }
 
   const voice = selectedSpeechProvider.value?.voices.find((item) => item.id === voiceId)
-  return voice ? `${voice.name}${voice.gender ? ` · ${voice.gender}` : ''}` : voiceId
+  return voice ? `${voice.name}${voice.gender ? ` / ${voice.gender}` : ''}` : voiceId
 }
-
-const selectedAiProvider = computed<AiProviderFormState | null>(() => {
-  return aiProviders.value.find((provider) => provider.id === selectedAiProviderId.value) ?? aiProviders.value[0] ?? null
-})
-
-const selectedAiProviderHasKey = computed(() => {
-  const provider = selectedAiProvider.value
-  return Boolean(provider && (provider.apiKey.trim() || provider.maskedApiKey))
-})
-
-const selectedAiProviderMaskedKey = computed(() => {
-  const provider = selectedAiProvider.value
-  if (!provider) {
-    return '未配置'
-  }
-
-  return provider.apiKey.trim() ? '本次输入的新 Key' : provider.maskedApiKey || '未配置'
-})
-
-watch(
-  () => speechForm.providerId,
-  (nextProviderId, previousProviderId) => {
-    if (!nextProviderId || !speechCatalog.value) {
-      return
-    }
-
-    const provider = speechCatalog.value.providers.find((item) => item.id === nextProviderId)
-    if (!provider) {
-      return
-    }
-
-    const knownVoiceIds = new Set(provider.voices.map((voice) => voice.id))
-    if (
-      !speechForm.voice ||
-      previousProviderId !== nextProviderId ||
-      (knownVoiceIds.size > 0 && !knownVoiceIds.has(speechForm.voice))
-    ) {
-      speechForm.voice = provider.defaultVoice || provider.voices[0]?.id || speechForm.voice
-    }
-  },
-)
 
 const createProviderFromSettings = (settings: UserAiSettings): UserAiProvider => ({
   id: settings.selectedProviderId || 'default',
@@ -548,7 +424,17 @@ const toProviderForm = (provider: UserAiProvider): AiProviderFormState => ({
 
 const applyAiUserSettings = (settings: UserAiSettings) => {
   aiProviders.value = (settings.providers?.length ? settings.providers : [createProviderFromSettings(settings)]).map(toProviderForm)
-  selectedAiProviderId.value = settings.selectedProviderId || aiProviders.value[0]?.id || 'default'
+  selectedAiProviderId.value = settings.selectedProviderId && aiProviders.value.some((provider) => provider.id === settings.selectedProviderId)
+    ? settings.selectedProviderId
+    : aiProviders.value[0]?.id || 'default'
+}
+
+const applySpeechUserSettings = (catalog: SpeechSettingsCatalogResponse) => {
+  speechForm.providerId = catalog.userSettings.providerId
+  speechForm.voice = catalog.userSettings.voice
+  speechForm.maleVoice = catalog.userSettings.maleVoice
+  speechForm.femaleVoice = catalog.userSettings.femaleVoice
+  speechForm.speed = catalog.userSettings.speed
 }
 
 const selectAiProvider = (id: string) => {
@@ -566,7 +452,7 @@ const addAiProvider = () => {
     name: `Personal AI ${nextIndex}`,
     apiKey: '',
     maskedApiKey: null,
-    baseUrl: source?.baseUrl || fallback?.baseUrl || 'https://api.openai.com',
+    baseUrl: source?.baseUrl || 'https://api.openai.com',
     model: source?.model || fallback?.model || 'gpt-4.1',
     apiFormat: source?.apiFormat || fallback?.apiFormat || 'ChatCompletions',
     endpointPath: source?.endpointPath || fallback?.endpointPath || '',
@@ -589,34 +475,6 @@ const removeAiProvider = (id: string) => {
   if (selectedAiProviderId.value === id) {
     selectedAiProviderId.value = aiProviders.value[0]?.id || 'default'
   }
-}
-
-const applySpeechUserSettings = (catalog: SpeechSettingsCatalogResponse) => {
-  speechForm.providerId = catalog.userSettings.providerId
-  speechForm.voice = catalog.userSettings.voice
-  speechForm.maleVoice = catalog.userSettings.maleVoice
-  speechForm.femaleVoice = catalog.userSettings.femaleVoice
-  speechForm.speed = catalog.userSettings.speed
-}
-
-const applyAiPreset = (preset: AiSettingsPreset) => {
-  const provider = selectedAiProvider.value
-  if (!provider) {
-    return
-  }
-
-  provider.baseUrl = preset.baseUrl
-  provider.model = preset.model
-  provider.apiFormat = preset.apiFormat
-  provider.endpointPath = preset.endpointPath
-  provider.maxTokens = preset.maxTokens
-  provider.temperature = preset.temperature
-  provider.useJsonResponseFormat = preset.useJsonResponseFormat
-  provider.timeoutSeconds = preset.timeoutSeconds
-  provider.clearApiKey = false
-
-  aiError.value = ''
-  aiSuccessMessage.value = `已套用预设：${preset.name}`
 }
 
 const resetAiForm = () => {
@@ -670,10 +528,27 @@ const loadAll = async () => {
   loading.value = false
 }
 
+const useSystemAi = async () => {
+  aiSaving.value = true
+  aiError.value = ''
+  aiSuccessMessage.value = ''
+
+  try {
+    const data = await api.post<AiSettingsCatalogResponse>('/api/ai/settings/use-system')
+    aiCatalog.value = data
+    applyAiUserSettings(data.userSettings)
+    aiSuccessMessage.value = '已切换到系统大模型'
+  } catch (error: any) {
+    aiError.value = error.message || '切换系统大模型失败'
+  } finally {
+    aiSaving.value = false
+  }
+}
+
 const saveAiSettings = async () => {
   const provider = selectedAiProvider.value
   if (!provider) {
-    aiError.value = '请先添加至少一套 OpenAI 配置。'
+    aiError.value = '请先添加至少一套个人 AI 配置。'
     return
   }
 
@@ -779,7 +654,7 @@ const saveSpeechSettings = async () => {
 
 const formatDate = (value?: string | null) => {
   if (!value) {
-    return '尚未保存'
+    return '未保存'
   }
 
   return new Date(value).toLocaleString()
@@ -795,7 +670,10 @@ onMounted(loadAll)
   gap: 24px;
 }
 
-.page-header {
+.page-header,
+.section-head,
+.multi-provider-head,
+.system-ai-card {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -805,21 +683,24 @@ onMounted(loadAll)
 .page-header h1,
 .section-head h2,
 .multi-provider-head h3,
-.preset-top h3 {
+.system-ai-card h3 {
   margin: 0;
 }
 
 .page-header p,
 .section-head p,
 .multi-provider-head p,
-.preset-top p,
+.system-ai-card p,
 .summary-note {
   margin: 0;
   color: var(--text-muted);
   line-height: 1.6;
 }
 
-.section-stack {
+.section-stack,
+.settings-form,
+.multi-provider-panel,
+.provider-editor {
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -827,11 +708,17 @@ onMounted(loadAll)
 
 .state-card,
 .panel,
-.summary-card {
+.summary-card,
+.system-ai-card {
   background: var(--bg-card);
   border-radius: var(--radius-lg);
   padding: 24px;
   box-shadow: var(--shadow-sm);
+}
+
+.system-ai-card {
+  border: 1px solid var(--border);
+  background: #f8fafc;
 }
 
 .state-card.error,
@@ -840,14 +727,21 @@ onMounted(loadAll)
   background: #fef3f2;
 }
 
-.summary-grid {
+.summary-grid,
+.field-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
 }
 
-.summary-label,
-.preset-meta dt {
+.summary-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.field-grid {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.summary-label {
   font-size: 0.85rem;
   color: var(--text-muted);
 }
@@ -861,26 +755,6 @@ onMounted(loadAll)
 
 .summary-value.small {
   font-size: 1rem;
-}
-
-.settings-form,
-.multi-provider-panel,
-.provider-editor,
-.preset-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.field-grid,
-.summary-grid,
-.preset-grid {
-  display: grid;
-  gap: 16px;
-}
-
-.field-grid {
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
 }
 
 .field {
@@ -902,6 +776,20 @@ onMounted(loadAll)
   padding: 12px 14px;
   background: #fff;
   color: var(--text-main);
+}
+
+.field small {
+  color: var(--text-muted);
+}
+
+.checkbox-field {
+  flex-direction: row;
+  align-items: center;
+}
+
+.checkbox-field input {
+  width: 18px;
+  height: 18px;
 }
 
 .voice-slot {
@@ -932,20 +820,6 @@ onMounted(loadAll)
 .selected-voice {
   color: var(--text-main);
   font-weight: 700;
-}
-
-.field small {
-  color: var(--text-muted);
-}
-
-.checkbox-field {
-  flex-direction: row;
-  align-items: center;
-}
-
-.checkbox-field input {
-  width: 18px;
-  height: 18px;
 }
 
 .provider-meta {
@@ -997,23 +871,6 @@ onMounted(loadAll)
   padding: 0;
 }
 
-.mini-btn {
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-app);
-  color: var(--text-muted);
-  font-size: 0.78rem;
-  font-weight: 700;
-}
-
-.multi-provider-head,
-.preset-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-}
-
 .voice-chip,
 .preview-btn,
 .secondary-btn,
@@ -1045,33 +902,6 @@ onMounted(loadAll)
   border: 1px solid var(--border);
   background: var(--bg-app);
   color: var(--text-main);
-}
-
-.preset-grid {
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  margin-bottom: 24px;
-}
-
-.preset-card {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 18px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.92) 100%);
-}
-
-.preset-meta {
-  margin: 0;
-}
-
-.preset-meta div {
-  display: grid;
-  gap: 4px;
-}
-
-.preset-meta dd {
-  margin: 0;
-  color: var(--text-main);
-  word-break: break-all;
 }
 
 .feedback {
@@ -1120,74 +950,44 @@ onMounted(loadAll)
 
 @media (max-width: 767px) {
   .page-header,
+  .section-head,
   .multi-provider-head,
-  .preset-top,
+  .system-ai-card,
   .form-actions {
     flex-direction: column;
     align-items: stretch;
   }
-}
-@media (max-width: 767px) {
-  .settings-page { gap: 14px; }
-  .page-header h1 { font-size: 1.3rem; line-height: 1.25; }
-  .page-header p,
-  .section-head p,
-  .multi-provider-head p,
-  .preset-top p,
-  .summary-note { font-size: 0.85rem; }
-  .section-stack { gap: 12px; }
+
+  .settings-page,
+  .section-stack,
+  .settings-form,
+  .multi-provider-panel,
+  .provider-editor {
+    gap: 12px;
+  }
 
   .state-card,
   .panel,
-  .summary-card {
+  .summary-card,
+  .system-ai-card {
     padding: 14px;
     border-radius: 14px;
   }
+
+  .field-grid,
   .summary-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr;
     gap: 10px;
   }
-  .summary-label { font-size: 0.78rem; }
-  .summary-value { font-size: 1.05rem; margin-top: 4px; }
-  .summary-value.small { font-size: 0.92rem; }
 
-  .settings-form,
-  .multi-provider-panel,
-  .provider-editor,
-  .preset-meta { gap: 12px; }
-
-  .field-grid { grid-template-columns: 1fr; gap: 10px; }
-  .field { gap: 6px; }
-  .field span { font-size: 0.85rem; }
-  .field input, .field select { padding: 10px 12px; font-size: 0.92rem; }
-
-  .voice-slot { padding: 10px 12px; }
-  .voice-slot-name { font-size: 0.72rem; }
-
-  .provider-meta { padding: 10px 12px; gap: 4px; font-size: 0.85rem; }
-  .voice-list, .provider-tabs, .form-actions { gap: 8px; }
-  .voice-option { padding: 3px; }
-  .voice-chip { padding: 6px 10px; font-size: 0.85rem; }
-  .preview-btn { width: 30px; height: 30px; }
-  .preview-btn svg { width: 14px; height: 14px; }
-  .mini-btn { padding: 5px 7px; font-size: 0.72rem; }
-
-  .preset-grid {
-    grid-template-columns: 1fr;
-    margin-bottom: 14px;
+  .summary-value {
+    font-size: 1.05rem;
   }
-  .preset-card { padding: 14px; border-radius: 12px; }
 
-  .feedback { padding: 10px 12px; font-size: 0.85rem; }
-  .form-actions {
-    flex-direction: column-reverse;
-    align-items: stretch;
-  }
   .secondary-btn,
   .primary-btn {
     width: 100%;
     padding: 11px 14px;
-    font-size: 0.92rem;
   }
 }
 </style>

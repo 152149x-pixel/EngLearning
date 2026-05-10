@@ -9,6 +9,8 @@ namespace EngLearning.Api.Services;
 
 public sealed class WordLibraryService
 {
+    private const string AggregateLibraryName = "综合去重词库";
+    private const string AggregateLibrarySourceFile = "__aggregate_dedup__";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly string[] PhraseTextFileKeywords = ["词组", "短语", "搭配", "phrase", "phrases", "collocation"];
 
@@ -80,12 +82,12 @@ public sealed class WordLibraryService
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = new MySqlCommand(
             """
-            SELECT l.id, l.name, l.source_file, l.total_words, l.created_at,
+            SELECT l.id, l.name, l.source_file, l.total_words, l.created_at, l.is_aggregate,
                    COUNT(dw.id) AS learned_words
             FROM word_libraries l
             LEFT JOIN drawn_words dw ON dw.library_id = l.id AND dw.user_id = @userId
-            GROUP BY l.id, l.name, l.source_file, l.total_words, l.created_at
-            ORDER BY l.id
+            GROUP BY l.id, l.name, l.source_file, l.total_words, l.created_at, l.is_aggregate
+            ORDER BY l.is_aggregate DESC, l.id
             """,
             connection);
         command.Parameters.AddWithValue("@userId", userId);
@@ -103,10 +105,270 @@ public sealed class WordLibraryService
                 totalWords,
                 learnedWords,
                 Math.Max(0, totalWords - learnedWords),
-                new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime("created_at"), DateTimeKind.Utc))));
+                new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime("created_at"), DateTimeKind.Utc)),
+                reader.GetBoolean("is_aggregate")));
         }
 
         return libraries;
+    }
+
+    public async Task<WordLibraryResponse> RebuildAggregateLibraryAsync(long userId, CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+
+        await DeleteExistingAggregateLibrariesAsync(connection, cancellationToken);
+
+        await using var libraryCommand = new MySqlCommand(
+            """
+            INSERT INTO word_libraries (name, source_file, total_words, is_aggregate, created_at)
+            VALUES (@name, @sourceFile, 0, 1, @createdAt)
+            """,
+            connection);
+        libraryCommand.CommandTimeout = 60;
+        libraryCommand.Parameters.AddWithValue("@name", AggregateLibraryName);
+        libraryCommand.Parameters.AddWithValue("@sourceFile", AggregateLibrarySourceFile);
+        libraryCommand.Parameters.AddWithValue("@createdAt", DateTimeOffset.UtcNow.UtcDateTime);
+        await libraryCommand.ExecuteNonQueryAsync(cancellationToken);
+        var libraryId = libraryCommand.LastInsertedId;
+
+        await InsertAggregateWordsFromSqlAsync(connection, libraryId, cancellationToken);
+
+        await using var updateCountCommand = new MySqlCommand(
+            """
+            UPDATE word_libraries
+            SET total_words = (SELECT COUNT(*) FROM words WHERE library_id = @libraryId)
+            WHERE id = @libraryId
+            """,
+            connection);
+        updateCountCommand.CommandTimeout = 120;
+        updateCountCommand.Parameters.AddWithValue("@libraryId", libraryId);
+        await updateCountCommand.ExecuteNonQueryAsync(cancellationToken);
+
+        return await GetLibraryResponseAsync(userId, libraryId, cancellationToken)
+            ?? throw new AppException(StatusCodes.Status500InternalServerError, "Failed to create aggregate library.");
+    }
+
+    public async Task<LibraryWordsResponse> GetLibraryWordsAsync(long libraryId, string? query, int offset, int limit, CancellationToken cancellationToken)
+    {
+        offset = Math.Max(0, offset);
+        limit = Math.Clamp(limit, 1, 100);
+        query = NormalizeNullable(query);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        var whereSql = "WHERE w.library_id = @libraryId";
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            whereSql += " AND (w.english LIKE @query OR w.chinese LIKE @query)";
+        }
+
+        await using var command = new MySqlCommand(
+            $"""
+             SELECT w.id, w.library_id, w.english, w.chinese, w.order_index, w.difficulty_level, w.difficulty_name
+             FROM words w
+             {whereSql}
+             ORDER BY w.order_index
+             LIMIT @limitPlusOne OFFSET @offset
+             """,
+            connection);
+        command.CommandTimeout = 30;
+        command.Parameters.AddWithValue("@libraryId", libraryId);
+        command.Parameters.AddWithValue("@limitPlusOne", limit + 1);
+        command.Parameters.AddWithValue("@offset", offset);
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            command.Parameters.AddWithValue("@query", $"%{query}%");
+        }
+
+        var words = new List<LibraryWordResponse>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            words.Add(new LibraryWordResponse(
+                reader.GetInt64("id"),
+                reader.GetInt64("library_id"),
+                reader.GetString("english"),
+                reader.GetString("chinese"),
+                reader.GetInt32("order_index"),
+                reader.IsDBNull(reader.GetOrdinal("difficulty_level")) ? null : reader.GetInt32("difficulty_level"),
+                GetNullableString(reader, "difficulty_name")));
+        }
+
+        var hasMore = words.Count > limit;
+        var pageWords = hasMore ? words.Take(limit).ToArray() : words.ToArray();
+        var nextOffset = hasMore ? offset + pageWords.Length : (int?)null;
+        return new LibraryWordsResponse(libraryId, pageWords, offset + pageWords.Length, offset, limit, hasMore, nextOffset);
+    }
+
+    public async Task<WordTestWordsResponse> GetWordTestWordsAsync(long userId, WordTestWordsRequest request, CancellationToken cancellationToken)
+    {
+        var timezoneOffsetMinutes = Math.Clamp(request.TimezoneOffsetMinutes ?? 480, -720, 840);
+        var days = NormalizeTestDays(request.Days, timezoneOffsetMinutes);
+        var dayParameterNames = days.Select((_, index) => $"@day{index}").ToArray();
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            $$"""
+            SELECT w.id, w.library_id, w.english, w.chinese, w.order_index,
+                   dw.drawn_at, COALESCE(stats.error_count, 0) AS error_count
+            FROM drawn_words dw
+            INNER JOIN words w ON w.id = dw.word_id
+            LEFT JOIN user_word_error_stats stats ON stats.user_id = @userId AND stats.word_id = w.id
+            WHERE dw.user_id = @userId
+              AND DATE(TIMESTAMPADD(MINUTE, @timezoneOffsetMinutes, dw.drawn_at)) IN ({{string.Join(", ", dayParameterNames)}})
+            ORDER BY RAND()
+            """,
+            connection);
+        command.Parameters.AddWithValue("@userId", userId);
+        command.Parameters.AddWithValue("@timezoneOffsetMinutes", timezoneOffsetMinutes);
+        for (var index = 0; index < days.Count; index++)
+        {
+            command.Parameters.AddWithValue(dayParameterNames[index], days[index].ToDateTime(TimeOnly.MinValue));
+        }
+
+        var words = new List<WordTestWordResponse>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            words.Add(new WordTestWordResponse(
+                reader.GetInt64("id"),
+                reader.GetInt64("library_id"),
+                reader.GetString("english"),
+                reader.GetString("chinese"),
+                reader.GetInt32("order_index"),
+                new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime("drawn_at"), DateTimeKind.Utc)),
+                reader.GetInt32("error_count")));
+        }
+
+        return new WordTestWordsResponse(words);
+    }
+
+    public async Task<WordTestSubmitResponse> SubmitWordTestRoundAsync(long userId, WordTestSubmitRequest request, CancellationToken cancellationToken)
+    {
+        var wordIds = (request.WordIds ?? []).Distinct().ToArray();
+        if (wordIds.Length == 0)
+        {
+            throw new AppException(StatusCodes.Status400BadRequest, "Word ids are required.");
+        }
+
+        if (wordIds.Length > 500)
+        {
+            throw new AppException(StatusCodes.Status400BadRequest, "A word test round can contain at most 500 words.");
+        }
+
+        var incorrectIds = (request.IncorrectWordIds ?? []).Distinct().ToHashSet();
+        if (incorrectIds.Any(wordId => !wordIds.Contains(wordId)))
+        {
+            throw new AppException(StatusCodes.Status400BadRequest, "Incorrect word ids must be part of this round.");
+        }
+
+        var timezoneOffsetMinutes = Math.Clamp(request.TimezoneOffsetMinutes ?? 480, -720, 840);
+        var days = NormalizeTestDays(request.Days, timezoneOffsetMinutes);
+        var now = DateTimeOffset.UtcNow;
+        var roundNumber = Math.Max(1, request.RoundNumber ?? 1);
+        var score = (int)Math.Round((wordIds.Length - incorrectIds.Count) * 100.0 / wordIds.Length, MidpointRounding.AwayFromZero);
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await EnsureUserOwnsDrawnWordsAsync(connection, userId, wordIds, cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            await using var sessionCommand = new MySqlCommand(
+                """
+                INSERT INTO word_test_sessions (
+                    user_id, selected_days_json, timezone_offset_minutes, round_number,
+                    total_words, incorrect_words, score, created_at)
+                VALUES (
+                    @userId, @selectedDaysJson, @timezoneOffsetMinutes, @roundNumber,
+                    @totalWords, @incorrectWords, @score, @createdAt)
+                """,
+                connection,
+                transaction);
+            sessionCommand.Parameters.AddWithValue("@userId", userId);
+            sessionCommand.Parameters.AddWithValue("@selectedDaysJson", JsonSerializer.Serialize(days, JsonOptions));
+            sessionCommand.Parameters.AddWithValue("@timezoneOffsetMinutes", timezoneOffsetMinutes);
+            sessionCommand.Parameters.AddWithValue("@roundNumber", roundNumber);
+            sessionCommand.Parameters.AddWithValue("@totalWords", wordIds.Length);
+            sessionCommand.Parameters.AddWithValue("@incorrectWords", incorrectIds.Count);
+            sessionCommand.Parameters.AddWithValue("@score", score);
+            sessionCommand.Parameters.AddWithValue("@createdAt", now.UtcDateTime);
+            await sessionCommand.ExecuteNonQueryAsync(cancellationToken);
+            var sessionId = sessionCommand.LastInsertedId;
+
+            await using var wordCommand = new MySqlCommand(
+                """
+                INSERT INTO word_test_session_words (session_id, word_id, is_correct, created_at)
+                VALUES (@sessionId, @wordId, @isCorrect, @createdAt)
+                """,
+                connection,
+                transaction);
+            wordCommand.Parameters.AddWithValue("@sessionId", sessionId);
+            var wordIdParameter = wordCommand.Parameters.Add("@wordId", MySqlDbType.Int64);
+            var isCorrectParameter = wordCommand.Parameters.Add("@isCorrect", MySqlDbType.Bit);
+            wordCommand.Parameters.AddWithValue("@createdAt", now.UtcDateTime);
+
+            foreach (var wordId in wordIds)
+            {
+                wordIdParameter.Value = wordId;
+                isCorrectParameter.Value = !incorrectIds.Contains(wordId);
+                await wordCommand.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await IncrementWordErrorCountsAsync(connection, transaction, userId, incorrectIds, now, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return new WordTestSubmitResponse(sessionId, wordIds.Length, incorrectIds.Count, score, now);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    public async Task<PersonalWordsResponse> GetPersonalWordsAsync(long userId, string? sort, int limit, CancellationToken cancellationToken)
+    {
+        limit = Math.Clamp(limit, 1, 1000);
+        var orderBy = string.Equals(sort, "errors", StringComparison.OrdinalIgnoreCase)
+            ? "error_count DESC, w.english ASC"
+            : "w.english ASC";
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            $"""
+             SELECT w.id, w.library_id, l.name AS library_name, w.english, w.chinese, w.order_index,
+                    dw.drawn_at, COALESCE(stats.error_count, 0) AS error_count, stats.last_wrong_at
+             FROM drawn_words dw
+             INNER JOIN words w ON w.id = dw.word_id
+             INNER JOIN word_libraries l ON l.id = w.library_id
+             LEFT JOIN user_word_error_stats stats ON stats.user_id = @userId AND stats.word_id = w.id
+             WHERE dw.user_id = @userId
+             ORDER BY {orderBy}
+             LIMIT @limit
+             """,
+            connection);
+        command.Parameters.AddWithValue("@userId", userId);
+        command.Parameters.AddWithValue("@limit", limit);
+
+        var words = new List<PersonalWordResponse>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            words.Add(new PersonalWordResponse(
+                reader.GetInt64("id"),
+                reader.GetInt64("library_id"),
+                reader.GetString("library_name"),
+                reader.GetString("english"),
+                reader.GetString("chinese"),
+                reader.GetInt32("order_index"),
+                new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime("drawn_at"), DateTimeKind.Utc)),
+                reader.GetInt32("error_count"),
+                reader.IsDBNull(reader.GetOrdinal("last_wrong_at"))
+                    ? null
+                    : new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime("last_wrong_at"), DateTimeKind.Utc))));
+        }
+
+        return new PersonalWordsResponse(words);
     }
 
     public async Task<ImportWordLibrariesResponse> ImportFolderAsync(string? directoryPath, bool replaceExisting, CancellationToken cancellationToken)
@@ -166,8 +428,9 @@ public sealed class WordLibraryService
         return new ImportWordLibrariesResponse(importedLibraries, importedWords, skippedFiles);
     }
 
-    public async Task<DrawWordsResponse> DrawWordsAsync(long userId, long libraryId, int count, CancellationToken cancellationToken)
+    public async Task<DrawWordsResponse> DrawWordsAsync(long userId, long libraryId, DrawWordsRequest request, CancellationToken cancellationToken)
     {
+        var count = request.Count;
         if (count is < 1 or > 200)
         {
             throw new AppException(StatusCodes.Status400BadRequest, "Count must be between 1 and 200.");
@@ -179,7 +442,7 @@ public sealed class WordLibraryService
         var library = await GetLibraryAsync(connection, libraryId, transaction, cancellationToken)
             ?? throw new AppException(StatusCodes.Status404NotFound, "Word library not found.");
 
-        var selectedWords = await GetAvailableWordsAsync(connection, userId, libraryId, count, transaction, cancellationToken);
+        var selectedWords = await GetAvailableWordsAsync(connection, userId, libraryId, count, request.DifficultyLevels, transaction, cancellationToken);
         if (selectedWords.Count == 0)
         {
             throw new AppException(StatusCodes.Status409Conflict, "No new words are available in this library.");
@@ -189,7 +452,7 @@ public sealed class WordLibraryService
         await transaction.CommitAsync(cancellationToken);
         EnqueueWordSpeechGeneration(userId, selectedWords);
 
-        var remainingWords = await CountRemainingWordsAsync(connection, userId, libraryId, cancellationToken);
+        var remainingWords = await CountRemainingWordsAsync(connection, userId, libraryId, request.DifficultyLevels, cancellationToken);
         return new DrawWordsResponse(
             library.Id,
             library.Name,
@@ -209,7 +472,7 @@ public sealed class WordLibraryService
             ?? throw new AppException(StatusCodes.Status404NotFound, "Word library not found.");
 
         var candidatePoolSize = StudyGenerationOptions.NormalizeCandidatePoolSize(request.CandidatePoolSize, request.Count);
-        var candidateWords = await GetAvailableWordsAsync(connection, userId, libraryId, candidatePoolSize, transaction: null, cancellationToken);
+        var candidateWords = await GetAvailableWordsAsync(connection, userId, libraryId, candidatePoolSize, difficultyLevels: null, transaction: null, cancellationToken);
         if (candidateWords.Count == 0)
         {
             throw new AppException(StatusCodes.Status409Conflict, "No new words are available in this library.");
@@ -253,7 +516,7 @@ public sealed class WordLibraryService
 
         var wordsWithExamples = ApplyGeneratedExamples(selectedWords, generatedExamples);
 
-        var remainingWords = await CountRemainingWordsAsync(connection, userId, libraryId, cancellationToken);
+        var remainingWords = await CountRemainingWordsAsync(connection, userId, libraryId, difficultyLevels: null, cancellationToken);
         return new AiSelectWordsResponse(
             library.Id,
             library.Name,
@@ -298,7 +561,7 @@ public sealed class WordLibraryService
         EnqueueWordSpeechGeneration(userId, wordsToSave);
 
         var difficultyLevel = StudyGenerationOptions.NormalizeDifficultyLevel(request.DifficultyLevel);
-        var remainingWords = await CountRemainingWordsAsync(connection, userId, libraryId, cancellationToken);
+        var remainingWords = await CountRemainingWordsAsync(connection, userId, libraryId, difficultyLevels: null, cancellationToken);
         return new AiSelectWordsResponse(
             library.Id,
             library.Name,
@@ -405,9 +668,17 @@ public sealed class WordLibraryService
         return words;
     }
 
-    public async Task<DrawnWordsResponse> GetDrawnWordsAsync(long userId, long? libraryId, int limit, CancellationToken cancellationToken)
+    public async Task<DrawnWordsResponse> GetDrawnWordsAsync(
+        long userId,
+        long? libraryId,
+        int limit,
+        string? day,
+        int timezoneOffsetMinutes,
+        CancellationToken cancellationToken)
     {
         limit = Math.Clamp(limit, 1, 500);
+        var hasDayFilter = DateOnly.TryParse(day, out var selectedDay);
+        var offset = TimeSpan.FromMinutes(Math.Clamp(timezoneOffsetMinutes, -720, 840));
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         var sql = """
@@ -421,6 +692,10 @@ public sealed class WordLibraryService
         {
             sql += " AND w.library_id = @libraryId";
         }
+        if (hasDayFilter)
+        {
+            sql += " AND dw.drawn_at >= @startUtc AND dw.drawn_at < @endUtc";
+        }
 
         sql += " ORDER BY dw.drawn_at DESC LIMIT @limit";
 
@@ -430,6 +705,13 @@ public sealed class WordLibraryService
         if (libraryId.HasValue)
         {
             command.Parameters.AddWithValue("@libraryId", libraryId.Value);
+        }
+        if (hasDayFilter)
+        {
+            var startUtc = new DateTimeOffset(selectedDay.ToDateTime(TimeOnly.MinValue), offset).UtcDateTime;
+            var endUtc = new DateTimeOffset(selectedDay.AddDays(1).ToDateTime(TimeOnly.MinValue), offset).UtcDateTime;
+            command.Parameters.AddWithValue("@startUtc", startUtc);
+            command.Parameters.AddWithValue("@endUtc", endUtc);
         }
 
         var words = new List<DrawnWordResponse>();
@@ -531,7 +813,8 @@ public sealed class WordLibraryService
             await libraryCommand.ExecuteNonQueryAsync(cancellationToken);
             var libraryId = libraryCommand.LastInsertedId;
 
-            await InsertWordsAsync(connection, transaction, libraryId, words, cancellationToken);
+            var difficulty = ResolveDifficulty(libraryName, sourceFile);
+            await InsertWordsAsync(connection, transaction, libraryId, words, difficulty.Level, difficulty.Name, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
             return words.Count;
@@ -616,12 +899,14 @@ public sealed class WordLibraryService
         MySqlTransaction transaction,
         long libraryId,
         IReadOnlyList<WordBankJson> words,
+        int difficultyLevel,
+        string difficultyName,
         CancellationToken cancellationToken)
     {
         await using var command = new MySqlCommand(
             """
-            INSERT INTO words (library_id, english, chinese, part_of_speech, phrase_json, order_index, created_at)
-            VALUES (@libraryId, @english, @chinese, @partOfSpeech, @phraseJson, @orderIndex, @createdAt)
+            INSERT INTO words (library_id, english, chinese, part_of_speech, phrase_json, difficulty_level, difficulty_name, order_index, created_at)
+            VALUES (@libraryId, @english, @chinese, @partOfSpeech, @phraseJson, @difficultyLevel, @difficultyName, @orderIndex, @createdAt)
             """,
             connection,
             transaction);
@@ -631,10 +916,14 @@ public sealed class WordLibraryService
         var chineseParameter = command.Parameters.Add("@chinese", MySqlDbType.Text);
         var partOfSpeechParameter = command.Parameters.Add("@partOfSpeech", MySqlDbType.VarChar);
         var phraseJsonParameter = command.Parameters.Add("@phraseJson", MySqlDbType.LongText);
+        var difficultyLevelParameter = command.Parameters.Add("@difficultyLevel", MySqlDbType.Int32);
+        var difficultyNameParameter = command.Parameters.Add("@difficultyName", MySqlDbType.VarChar);
         var orderIndexParameter = command.Parameters.Add("@orderIndex", MySqlDbType.Int32);
         var createdAtParameter = command.Parameters.Add("@createdAt", MySqlDbType.DateTime);
 
         libraryIdParameter.Value = libraryId;
+        difficultyLevelParameter.Value = difficultyLevel;
+        difficultyNameParameter.Value = difficultyName;
         createdAtParameter.Value = DateTimeOffset.UtcNow.UtcDateTime;
 
         for (var index = 0; index < words.Count; index++)
@@ -649,6 +938,151 @@ public sealed class WordLibraryService
             orderIndexParameter.Value = index + 1;
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
+    }
+
+    private static async Task DeleteExistingAggregateLibrariesAsync(MySqlConnection connection, CancellationToken cancellationToken)
+    {
+        var aggregateIds = new List<long>();
+        await using (var idsCommand = new MySqlCommand(
+            "SELECT id FROM word_libraries WHERE source_file = @sourceFile ORDER BY id",
+            connection))
+        {
+            idsCommand.CommandTimeout = 60;
+            idsCommand.Parameters.AddWithValue("@sourceFile", AggregateLibrarySourceFile);
+            await using var reader = await idsCommand.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                aggregateIds.Add(reader.GetInt64("id"));
+            }
+        }
+
+        foreach (var libraryId in aggregateIds)
+        {
+            while (true)
+            {
+                await using var deleteWordsCommand = new MySqlCommand(
+                    "DELETE FROM words WHERE library_id = @libraryId LIMIT 1000",
+                    connection);
+                deleteWordsCommand.CommandTimeout = 60;
+                deleteWordsCommand.Parameters.AddWithValue("@libraryId", libraryId);
+                var deleted = await deleteWordsCommand.ExecuteNonQueryAsync(cancellationToken);
+                if (deleted == 0)
+                {
+                    break;
+                }
+            }
+
+            await using var deleteLibraryCommand = new MySqlCommand(
+                "DELETE FROM word_libraries WHERE id = @libraryId",
+                connection);
+            deleteLibraryCommand.CommandTimeout = 60;
+            deleteLibraryCommand.Parameters.AddWithValue("@libraryId", libraryId);
+            await deleteLibraryCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    private static async Task InsertAggregateWordsAsync(
+        MySqlConnection connection,
+        long libraryId,
+        IReadOnlyList<AggregateSourceWord> words,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new MySqlCommand(
+            """
+            INSERT INTO words (library_id, english, chinese, part_of_speech, phrase_json, difficulty_level, difficulty_name, order_index, created_at)
+            VALUES (@libraryId, @english, @chinese, @partOfSpeech, @phraseJson, @difficultyLevel, @difficultyName, @orderIndex, @createdAt)
+            """,
+            connection);
+        command.CommandTimeout = 300;
+
+        command.Parameters.AddWithValue("@libraryId", libraryId);
+        var englishParameter = command.Parameters.Add("@english", MySqlDbType.VarChar);
+        var chineseParameter = command.Parameters.Add("@chinese", MySqlDbType.Text);
+        var partOfSpeechParameter = command.Parameters.Add("@partOfSpeech", MySqlDbType.VarChar);
+        var phraseJsonParameter = command.Parameters.Add("@phraseJson", MySqlDbType.LongText);
+        var difficultyLevelParameter = command.Parameters.Add("@difficultyLevel", MySqlDbType.Int32);
+        var difficultyNameParameter = command.Parameters.Add("@difficultyName", MySqlDbType.VarChar);
+        var orderIndexParameter = command.Parameters.Add("@orderIndex", MySqlDbType.Int32);
+        command.Parameters.AddWithValue("@createdAt", DateTimeOffset.UtcNow.UtcDateTime);
+
+        for (var index = 0; index < words.Count; index++)
+        {
+            var word = words[index];
+            englishParameter.Value = word.English.Trim();
+            chineseParameter.Value = word.Chinese;
+            partOfSpeechParameter.Value = string.IsNullOrWhiteSpace(word.PartOfSpeech) ? DBNull.Value : word.PartOfSpeech;
+            phraseJsonParameter.Value = string.IsNullOrWhiteSpace(word.PhraseJson) ? DBNull.Value : word.PhraseJson;
+            difficultyLevelParameter.Value = word.DifficultyLevel;
+            difficultyNameParameter.Value = word.DifficultyName;
+            orderIndexParameter.Value = index + 1;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    private static async Task InsertAggregateWordsFromSqlAsync(
+        MySqlConnection connection,
+        long libraryId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new MySqlCommand(
+            """
+            INSERT INTO words (
+                library_id, english, chinese, part_of_speech, phrase_json,
+                difficulty_level, difficulty_name, order_index, created_at)
+            SELECT
+                @libraryId,
+                ranked.english,
+                ranked.chinese,
+                ranked.part_of_speech,
+                ranked.phrase_json,
+                ranked.difficulty_level,
+                ranked.difficulty_name,
+                ROW_NUMBER() OVER (ORDER BY ranked.difficulty_level, ranked.english),
+                @createdAt
+            FROM (
+                SELECT source.*,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY LOWER(TRIM(source.english))
+                           ORDER BY source.difficulty_level, source.order_index, source.id
+                       ) AS duplicate_rank
+                FROM (
+                    SELECT
+                        w.id,
+                        w.english,
+                        w.chinese,
+                        w.part_of_speech,
+                        w.phrase_json,
+                        w.order_index,
+                        CASE
+                            WHEN l.name LIKE '%初中%' OR l.source_file LIKE '%初中%' OR l.name LIKE '%simple%' OR l.source_file LIKE '%simple%' THEN 1
+                            WHEN l.name LIKE '%高中%' OR l.source_file LIKE '%高中%' OR l.name LIKE '%high school%' OR l.source_file LIKE '%high school%' THEN 2
+                            WHEN l.name LIKE '%CET4%' OR l.source_file LIKE '%CET4%' OR l.name LIKE '%四级%' OR l.source_file LIKE '%四级%' THEN 3
+                            WHEN l.name LIKE '%考研%' OR l.source_file LIKE '%考研%' OR l.name LIKE '%graduate%' OR l.source_file LIKE '%graduate%' THEN 4
+                            ELSE 5
+                        END AS difficulty_level,
+                        CASE
+                            WHEN l.name LIKE '%初中%' OR l.source_file LIKE '%初中%' OR l.name LIKE '%simple%' OR l.source_file LIKE '%simple%' THEN '初级'
+                            WHEN l.name LIKE '%高中%' OR l.source_file LIKE '%高中%' OR l.name LIKE '%high school%' OR l.source_file LIKE '%high school%' THEN '中级'
+                            WHEN l.name LIKE '%CET4%' OR l.source_file LIKE '%CET4%' OR l.name LIKE '%四级%' OR l.source_file LIKE '%四级%' THEN '高级'
+                            WHEN l.name LIKE '%考研%' OR l.source_file LIKE '%考研%' OR l.name LIKE '%graduate%' OR l.source_file LIKE '%graduate%' THEN '研阶'
+                            ELSE '极阶'
+                        END AS difficulty_name
+                    FROM words w
+                    INNER JOIN word_libraries l ON l.id = w.library_id
+                    WHERE l.source_file <> @aggregateSourceFile
+                      AND w.english IS NOT NULL
+                      AND TRIM(w.english) <> ''
+                ) source
+            ) ranked
+            WHERE ranked.duplicate_rank = 1
+            ORDER BY ranked.difficulty_level, ranked.english
+            """,
+            connection);
+        command.CommandTimeout = 900;
+        command.Parameters.AddWithValue("@libraryId", libraryId);
+        command.Parameters.AddWithValue("@aggregateSourceFile", AggregateLibrarySourceFile);
+        command.Parameters.AddWithValue("@createdAt", DateTimeOffset.UtcNow.UtcDateTime);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task<(long Id, string Name)?> GetLibraryAsync(
@@ -677,16 +1111,32 @@ public sealed class WordLibraryService
         long userId,
         long libraryId,
         int limit,
+        IReadOnlyList<int>? difficultyLevels,
         MySqlTransaction? transaction,
         CancellationToken cancellationToken)
     {
+        var normalizedDifficultyLevels = NormalizeDifficultyLevels(difficultyLevels);
+        var difficultySql = string.Empty;
+        var difficultyParameterNames = normalizedDifficultyLevels.Select((_, index) => $"@difficulty{index}").ToArray();
+        if (normalizedDifficultyLevels.Count > 0)
+        {
+            difficultySql = $" AND w.difficulty_level IN ({string.Join(", ", difficultyParameterNames)})";
+        }
+
         var words = new List<DrawnWord>();
         await using var command = new MySqlCommand(
-            """
+            $"""
             SELECT w.id, w.english, w.chinese, w.order_index
             FROM words w
-            LEFT JOIN drawn_words dw ON dw.user_id = @userId AND dw.word_id = w.id
-            WHERE w.library_id = @libraryId AND dw.id IS NULL
+            WHERE w.library_id = @libraryId
+              {difficultySql}
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM drawn_words dw
+                  INNER JOIN words used_w ON used_w.id = dw.word_id
+                  WHERE dw.user_id = @userId
+                    AND LOWER(TRIM(used_w.english)) = LOWER(TRIM(w.english))
+              )
             ORDER BY RAND()
             LIMIT @limit
             """,
@@ -695,6 +1145,10 @@ public sealed class WordLibraryService
         command.Parameters.AddWithValue("@userId", userId);
         command.Parameters.AddWithValue("@libraryId", libraryId);
         command.Parameters.AddWithValue("@limit", limit);
+        for (var index = 0; index < normalizedDifficultyLevels.Count; index++)
+        {
+            command.Parameters.AddWithValue(difficultyParameterNames[index], normalizedDifficultyLevels[index]);
+        }
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -876,19 +1330,205 @@ public sealed class WordLibraryService
         }
     }
 
-    private static async Task<int> CountRemainingWordsAsync(MySqlConnection connection, long userId, long libraryId, CancellationToken cancellationToken)
+    private static async Task<int> CountRemainingWordsAsync(
+        MySqlConnection connection,
+        long userId,
+        long libraryId,
+        IReadOnlyList<int>? difficultyLevels,
+        CancellationToken cancellationToken)
     {
+        var normalizedDifficultyLevels = NormalizeDifficultyLevels(difficultyLevels);
+        var difficultySql = string.Empty;
+        var difficultyParameterNames = normalizedDifficultyLevels.Select((_, index) => $"@difficulty{index}").ToArray();
+        if (normalizedDifficultyLevels.Count > 0)
+        {
+            difficultySql = $" AND w.difficulty_level IN ({string.Join(", ", difficultyParameterNames)})";
+        }
+
         await using var command = new MySqlCommand(
-            """
+            $"""
             SELECT COUNT(*)
             FROM words w
-            LEFT JOIN drawn_words dw ON dw.user_id = @userId AND dw.word_id = w.id
-            WHERE w.library_id = @libraryId AND dw.id IS NULL
+            WHERE w.library_id = @libraryId
+              {difficultySql}
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM drawn_words dw
+                  INNER JOIN words used_w ON used_w.id = dw.word_id
+                  WHERE dw.user_id = @userId
+                    AND LOWER(TRIM(used_w.english)) = LOWER(TRIM(w.english))
+              )
             """,
             connection);
         command.Parameters.AddWithValue("@userId", userId);
         command.Parameters.AddWithValue("@libraryId", libraryId);
+        for (var index = 0; index < normalizedDifficultyLevels.Count; index++)
+        {
+            command.Parameters.AddWithValue(difficultyParameterNames[index], normalizedDifficultyLevels[index]);
+        }
+
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+    }
+
+    private static IReadOnlyList<DateOnly> NormalizeTestDays(IReadOnlyList<DateOnly>? requestedDays, int timezoneOffsetMinutes)
+    {
+        var days = requestedDays?
+            .Distinct()
+            .OrderBy(static day => day)
+            .Take(31)
+            .ToArray();
+
+        if (days is { Length: > 0 })
+        {
+            return days;
+        }
+
+        return [DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromMinutes(timezoneOffsetMinutes)).Date)];
+    }
+
+    private static async Task EnsureUserOwnsDrawnWordsAsync(
+        MySqlConnection connection,
+        long userId,
+        IReadOnlyList<long> wordIds,
+        CancellationToken cancellationToken)
+    {
+        var parameterNames = wordIds.Select((_, index) => $"@wordId{index}").ToArray();
+        await using var command = new MySqlCommand(
+            $$"""
+            SELECT COUNT(DISTINCT word_id)
+            FROM drawn_words
+            WHERE user_id = @userId
+              AND word_id IN ({{string.Join(", ", parameterNames)}})
+            """,
+            connection);
+        command.Parameters.AddWithValue("@userId", userId);
+        for (var index = 0; index < wordIds.Count; index++)
+        {
+            command.Parameters.AddWithValue(parameterNames[index], wordIds[index]);
+        }
+
+        var ownedCount = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+        if (ownedCount != wordIds.Count)
+        {
+            throw new AppException(StatusCodes.Status403Forbidden, "Only words in your personal word library can be tested.");
+        }
+    }
+
+    private static async Task IncrementWordErrorCountsAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        long userId,
+        IReadOnlyCollection<long> incorrectIds,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (incorrectIds.Count == 0)
+        {
+            return;
+        }
+
+        await using var command = new MySqlCommand(
+            """
+            INSERT INTO user_word_error_stats (user_id, word_id, error_count, last_wrong_at, updated_at)
+            VALUES (@userId, @wordId, 1, @lastWrongAt, @updatedAt)
+            ON DUPLICATE KEY UPDATE
+                error_count = error_count + 1,
+                last_wrong_at = VALUES(last_wrong_at),
+                updated_at = VALUES(updated_at)
+            """,
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("@userId", userId);
+        var wordIdParameter = command.Parameters.Add("@wordId", MySqlDbType.Int64);
+        command.Parameters.AddWithValue("@lastWrongAt", now.UtcDateTime);
+        command.Parameters.AddWithValue("@updatedAt", now.UtcDateTime);
+
+        foreach (var wordId in incorrectIds)
+        {
+            wordIdParameter.Value = wordId;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    private async Task<WordLibraryResponse?> GetLibraryResponseAsync(long userId, long libraryId, CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            SELECT l.id, l.name, l.source_file, l.total_words, l.created_at, l.is_aggregate,
+                   COUNT(dw.id) AS learned_words
+            FROM word_libraries l
+            LEFT JOIN drawn_words dw ON dw.library_id = l.id AND dw.user_id = @userId
+            WHERE l.id = @libraryId
+            GROUP BY l.id, l.name, l.source_file, l.total_words, l.created_at, l.is_aggregate
+            LIMIT 1
+            """,
+            connection);
+        command.Parameters.AddWithValue("@userId", userId);
+        command.Parameters.AddWithValue("@libraryId", libraryId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        var totalWords = reader.GetInt32("total_words");
+        var learnedWords = Convert.ToInt32(reader.GetInt64("learned_words"));
+        return new WordLibraryResponse(
+            reader.GetInt64("id"),
+            reader.GetString("name"),
+            reader.GetString("source_file"),
+            totalWords,
+            learnedWords,
+            Math.Max(0, totalWords - learnedWords),
+            new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime("created_at"), DateTimeKind.Utc)),
+            reader.GetBoolean("is_aggregate"));
+    }
+
+    private static IReadOnlyList<int> NormalizeDifficultyLevels(IReadOnlyList<int>? difficultyLevels)
+    {
+        return difficultyLevels?
+            .Where(static level => level is >= 1 and <= 5)
+            .Distinct()
+            .OrderBy(static level => level)
+            .ToArray() ?? [];
+    }
+
+    private static (int Level, string Name) ResolveDifficulty(string libraryName, string sourceFile)
+    {
+        var value = $"{libraryName} {sourceFile}";
+        if (ContainsAny(value, "初中", "简单", "simple", "beginner"))
+        {
+            return (1, "初级");
+        }
+
+        if (ContainsAny(value, "高中", "high school"))
+        {
+            return (2, "中级");
+        }
+
+        if (ContainsAny(value, "cet4", "四级", "大学英语四级"))
+        {
+            return (3, "高级");
+        }
+
+        if (ContainsAny(value, "考研", "graduate", "postgraduate"))
+        {
+            return (4, "研阶");
+        }
+
+        return (5, "极阶");
+    }
+
+    private static bool ContainsAny(string value, params string[] patterns)
+    {
+        return patterns.Any(pattern => value.Contains(pattern, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string NormalizeWordKey(string value)
+    {
+        return value.Trim().ToLowerInvariant();
     }
 
     private void EnqueueWordSpeechGeneration(long userId, IReadOnlyList<DrawnWord> words)
@@ -1125,4 +1765,13 @@ public sealed class WordLibraryService
             _ => normalized
         };
     }
+
+    private sealed record AggregateSourceWord(
+        string English,
+        string Chinese,
+        string? PartOfSpeech,
+        string? PhraseJson,
+        int OrderIndex,
+        int DifficultyLevel,
+        string DifficultyName);
 }

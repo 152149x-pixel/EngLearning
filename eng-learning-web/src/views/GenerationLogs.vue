@@ -197,15 +197,10 @@ const fetchJobs = async (selectFirst = false) => {
 
     jobs.value = await api.get<GenerationJobSummary[]>(`/api/generation-jobs?${params.toString()}`);
     const currentStillExists = jobs.value.some((job) => job.jobId === selectedJobId.value);
-    if (selectFirst || !currentStillExists) {
-      const first = jobs.value[0];
-      if (first) {
-        await openJob(first.jobId);
-      } else {
-        selectedJobId.value = null;
-        selectedDetail.value = null;
-      }
-    } else if (selectedJobId.value && hasActiveJobs.value) {
+    if (!currentStillExists) {
+      selectedJobId.value = null;
+      selectedDetail.value = null;
+    } else if (selectFirst && selectedJobId.value) {
       await openJob(selectedJobId.value, false);
     }
   } catch (err: any) {
@@ -273,7 +268,7 @@ const readObject = (source: object, key: string) => {
 };
 
 onMounted(() => {
-  fetchJobs(true);
+  fetchJobs(false);
   refreshTimer = window.setInterval(() => {
     if (hasActiveJobs.value) fetchJobs(false);
   }, 5000);

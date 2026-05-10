@@ -96,6 +96,7 @@ public static class GenerationJobEndpoints
         group.MapGet("/{jobId:long}", async (
             HttpContext httpContext,
             long jobId,
+            bool? includePayload,
             GenerationJobService service,
             CancellationToken cancellationToken) =>
         {
@@ -104,7 +105,7 @@ public static class GenerationJobEndpoints
                 return EndpointHelpers.Unauthorized();
             }
 
-            return Results.Ok(await service.GetAsync(user.Id, jobId, cancellationToken));
+            return Results.Ok(await service.GetAsync(user.Id, jobId, includePayload ?? true, cancellationToken));
         })
         .WithSummary("Get a generation job log and result payload");
 

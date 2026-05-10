@@ -34,6 +34,17 @@ public static class AiSettingsEndpoints
         })
         .WithSummary("Save current user's OpenAI-compatible AI settings");
 
+        group.MapPost("/use-system", async (HttpContext httpContext, UserOpenAiSettingsService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            return Results.Ok(await service.UseSystemAsync(user.Id, cancellationToken));
+        })
+        .WithSummary("Switch current user to the server-managed AI provider");
+
         group.MapPost("/test", async (HttpContext httpContext, TestAiModelRequest request, GenerationJobService service, CancellationToken cancellationToken) =>
         {
             if (!EndpointHelpers.TryGetUser(httpContext, out var user))

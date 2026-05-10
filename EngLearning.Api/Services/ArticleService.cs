@@ -236,6 +236,25 @@ public sealed class ArticleService
             createdAt);
     }
 
+    public async Task DeleteAsync(long userId, long articleId, CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var command = new MySqlCommand(
+            """
+            DELETE FROM articles
+            WHERE id = @articleId AND user_id = @userId
+            """,
+            connection);
+        command.Parameters.AddWithValue("@articleId", articleId);
+        command.Parameters.AddWithValue("@userId", userId);
+
+        var affected = await command.ExecuteNonQueryAsync(cancellationToken);
+        if (affected == 0)
+        {
+            throw new AppException(StatusCodes.Status404NotFound, "Article not found.");
+        }
+    }
+
     private async Task<long> SaveArticleAsync(
         long userId,
         IReadOnlyList<DrawnWord> words,

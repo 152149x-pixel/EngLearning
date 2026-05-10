@@ -266,13 +266,23 @@ public sealed class GenerationJobService
         return results;
     }
 
-    public async Task<GenerationJobDetailResponse> GetAsync(long userId, long jobId, CancellationToken cancellationToken)
+    public async Task<GenerationJobDetailResponse> GetAsync(long userId, long jobId, bool includePayload, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = new MySqlCommand(
-            """
+            includePayload
+                ? """
             SELECT id, job_type, status, title, model_source_id, model_source_name, model_name,
                    request_payload_json, result_payload_json,
+                   result_resource_type, result_resource_id, error_message,
+                   created_at, started_at, completed_at
+            FROM generation_jobs
+            WHERE id = @jobId AND user_id = @userId
+            LIMIT 1
+            """
+                : """
+            SELECT id, job_type, status, title, model_source_id, model_source_name, model_name,
+                   NULL AS request_payload_json, NULL AS result_payload_json,
                    result_resource_type, result_resource_id, error_message,
                    created_at, started_at, completed_at
             FROM generation_jobs

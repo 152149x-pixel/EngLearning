@@ -392,10 +392,7 @@ export interface AiSettingsPreset {
   description: string
   isAvailable: boolean
   usesServerManagedApiKey: boolean
-  baseUrl: string
   model: string
-  apiFormat: string
-  endpointPath: string
   maxTokens: number
   temperature: number
   useJsonResponseFormat: boolean
@@ -438,10 +435,10 @@ export interface EffectiveAiSettings {
   sourceId: string
   sourceName: string
   usesServerManagedApiKey: boolean
-  baseUrl: string
+  baseUrl?: string | null
   model: string
-  apiFormat: string
-  endpointPath: string
+  apiFormat?: string | null
+  endpointPath?: string | null
   maxTokens: number
   temperature: number
   useJsonResponseFormat: boolean
@@ -462,10 +459,10 @@ export interface TestAiModelResponse {
   source: string
   sourceName: string
   success: boolean
-  baseUrl: string
+  baseUrl?: string | null
   model: string
-  apiFormat: string
-  endpointPath: string
+  apiFormat?: string | null
+  endpointPath?: string | null
   timeoutSeconds: number
   elapsedMilliseconds: number
   responseId?: string | null

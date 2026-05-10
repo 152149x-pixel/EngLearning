@@ -38,6 +38,11 @@ EngLearning.Api/*.out.log
 EngLearning.Api/*.err.log
 EngLearning.Api/appsettings.json
 EngLearning.Api/appsettings.Development.json
+EngLearning.Api/appsettings.Production.json
+EngLearning.Api/appsettings.Staging.json
+EngLearning.Api/appsettings.*.json
+!EngLearning.Api/appsettings.example.json
+!EngLearning.Api/appsettings.Development.example.json
 EngLearning.Api/appsettings.local.json
 EngLearning.Api/appsettings.*.local.json
 

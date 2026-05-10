@@ -3,10 +3,31 @@
 !/.gitignore
 !/Dockerfile
 !/.dockerignore
+!/README.md
 !/eng-learning-web/
 !/eng-learning-web/**
 !/EngLearning.Api/
 !/EngLearning.Api/**
+!/deploy/
+!/deploy/README.md
+!/deploy/docker-compose.yml
+!/deploy/docker.env.example
+!/deploy/appsettings.Production.example.json
+!/deploy/non-docker/
+!/deploy/non-docker/README.md
+!/deploy/non-docker/build-release.ps1
+!/deploy/non-docker/install-linux-systemd.sh
+!/deploy/non-docker/install-windows-watchdog.ps1
+
+# Deployment runtime data, real secrets, and packaged artifacts.
+deploy/audio/
+deploy/keys/
+deploy/wordbanks/
+deploy/docker.env
+deploy/appsettings.Production.json
+deploy/*.tar
+deploy/**/*.zip
+deploy/non-docker/publish/
 !/词库/
 !/词库/**
 
@@ -30,12 +51,18 @@ EngLearning.Api/.nuget-packages/
 EngLearning.Api/.tmp_api_obj/
 EngLearning.Api/.verify_build*/
 EngLearning.Api/.keys/
+EngLearning.Api/wwwroot/
 EngLearning.Api/wwwroot/audio/
 EngLearning.Api/*.log
 EngLearning.Api/*.out.log
 EngLearning.Api/*.err.log
 EngLearning.Api/appsettings.json
 EngLearning.Api/appsettings.Development.json
+EngLearning.Api/appsettings.Production.json
+EngLearning.Api/appsettings.Staging.json
+EngLearning.Api/appsettings.*.json
+!EngLearning.Api/appsettings.example.json
+!EngLearning.Api/appsettings.Development.example.json
 EngLearning.Api/appsettings.local.json
 EngLearning.Api/appsettings.*.local.json
 

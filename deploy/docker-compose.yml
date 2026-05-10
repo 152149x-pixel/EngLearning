@@ -1,0 +1,14 @@
+services:
+  eng-learning:
+    image: eng-learning:latest
+    container_name: eng-learning
+    restart: unless-stopped
+    env_file:
+      - ./docker.env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./appsettings.Production.json:/app/appsettings.Production.json:ro
+      - ./audio:/app/wwwroot/audio
+      - ./keys:/app/.keys
+      - ./wordbanks:/app/wordbanks

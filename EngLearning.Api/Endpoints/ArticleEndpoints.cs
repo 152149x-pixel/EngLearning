@@ -56,6 +56,18 @@ public static class ArticleEndpoints
         })
         .WithSummary("Save an approved generated article preview");
 
+        group.MapDelete("/{articleId:long}", async (HttpContext httpContext, long articleId, ArticleService service, CancellationToken cancellationToken) =>
+        {
+            if (!EndpointHelpers.TryGetUser(httpContext, out var user))
+            {
+                return EndpointHelpers.Unauthorized();
+            }
+
+            await service.DeleteAsync(user.Id, articleId, cancellationToken);
+            return Results.NoContent();
+        })
+        .WithSummary("Delete a generated article");
+
         return endpoints;
     }
 }
